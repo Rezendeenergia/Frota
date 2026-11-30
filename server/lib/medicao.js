@@ -205,6 +205,7 @@ export async function compararMedicao({ buscar, posto, de, ate, itens }) {
         litros: lerLitros(r.liters),
         veiculo: (r.plate ? `${r.vehicle || ''} (${r.plate})` : r.vehicle || '').trim(),
         placa: (r.plate || '').trim().toUpperCase(),
+        bombonaId: r.bombona_id ?? null,
         usada: false,
       };
     })
@@ -287,6 +288,8 @@ export async function compararMedicao({ buscar, posto, de, ate, itens }) {
       dataSistema: r?.dia || null,
       statusSistema: r?.status || null,
       veiculo: r?.veiculo || '',
+      bombonaId: r?.bombonaId ?? null,
+      destinos: null,
       valorSistema: r ? r.valor : null,
       litrosSistema: r ? r.litros : null,
       diferenca: r ? Math.round((d.valor - r.valor) * 100) / 100 : null,
@@ -308,12 +311,16 @@ export async function compararMedicao({ buscar, posto, de, ate, itens }) {
       dataSistema: r.dia,
       statusSistema: r.status,
       veiculo: r.veiculo,
+      bombonaId: r.bombonaId ?? null,
+      destinos: null,
       valorSistema: r.valor,
       litrosSistema: r.litros,
       diferenca: null,
       alertas: r.status === 'completed' ? [] : [r.status === 'signed' ? 'requisição assinada, ainda sem baixa' : 'requisição pendente'],
     });
   }
+
+  await anexarDestinos({ buscar, linhas, de, ate });
 
   const contagem = { confere: 0, data_diferente: 0, valor_diferente: 0, sem_requisicao: 0, sem_nota: 0 };
   for (const l of linhas) contagem[l.situacao] += 1;
@@ -337,6 +344,85 @@ export async function compararMedicao({ buscar, posto, de, ate, itens }) {
   return { posto, de, ate, resumo, contagem, linhas };
 }
 
+
+// ---------------------------------------------------------------------------
+// Destino das transferências das bombonas / carotes
+// ---------------------------------------------------------------------------
+
+const JANELA_DESTINOS_DIAS = 30;
+const REGEX_CREDITO = /^Abastecimento via Req/i;
+
+/**
+ * Para cada linha ligada a uma bombona/carote, lista para onde o combustível foi
+ * transferido (placa/máquina). O sistema não liga a transferência a uma recarga
+ * específica; por isso cada saída é atribuída à última recarga da mesma bombona
+ * feita até o dia da transferência (ou seja, vale "até a próxima recarga").
+ */
+async function anexarDestinos({ buscar, linhas, de, ate }) {
+  const ids = [...new Set(linhas.map((l) => l.bombonaId).filter((x) => x != null))];
+  if (!ids.length) return;
+  const lista = ids.join(',');
+  const ini = somarDias(de, -TOLERANCIA_DIAS);
+  const fim = somarDias(ate, JANELA_DESTINOS_DIAS);
+  const inicioIso = new Date(Date.parse(ini + 'T00:00:00Z') + OFFSET_MS).toISOString();
+  const fimIso = new Date(Date.parse(fim + 'T00:00:00Z') + OFFSET_MS).toISOString();
+
+  const [recargasBrutas, transfBrutas] = await Promise.all([
+    buscar(
+      `/requests?select=id,bombona_id,date&bombona_id=in.(${lista})&status=in.(completed,signed,pending)` +
+        `&date=gte.${encodeURIComponent(inicioIso)}&date=lt.${encodeURIComponent(fimIso)}&order=date.asc,id.asc`,
+    ),
+    buscar(
+      `/bombona_transfers?select=id,bombona_id,vehicle_plate,vehicle_model,liters,date,notes` +
+        `&bombona_id=in.(${lista})&date=gte.${ini}&date=lt.${fim}&order=date.asc,id.asc`,
+    ),
+  ]);
+
+  // Recargas por bombona, em ordem cronológica.
+  const recargas = new Map();
+  for (const r of recargasBrutas) {
+    const dia = diaLocal(r.date);
+    if (!dia) continue;
+    if (!recargas.has(r.bombona_id)) recargas.set(r.bombona_id, []);
+    recargas.get(r.bombona_id).push({ id: r.id, dia, destinos: [] });
+  }
+  for (const arr of recargas.values()) arr.sort((a, b) => a.dia.localeCompare(b.dia) || a.id.localeCompare(b.id));
+
+  for (const t of transfBrutas) {
+    if (REGEX_CREDITO.test(t.notes || '')) continue; // é o crédito da própria recarga
+    const arr = recargas.get(t.bombona_id);
+    if (!arr) continue;
+    let alvo = null;
+    for (const r of arr) if (r.dia <= t.date) alvo = r;
+    if (!alvo) continue;
+    alvo.destinos.push({
+      data: t.date,
+      placa: String(t.vehicle_plate || '').trim(),
+      modelo: String(t.vehicle_model || '').trim(),
+      litros: Number(t.liters) || 0,
+      obs: String(t.notes || '').trim(),
+    });
+  }
+
+  const porReq = new Map();
+  for (const arr of recargas.values()) for (const r of arr) porReq.set(r.id, r.destinos);
+  for (const l of linhas) {
+    if (l.bombonaId == null || !l.requisicao) continue;
+    l.destinos = porReq.get(l.requisicao) || [];
+  }
+}
+
+export function textoDestinos(destinos) {
+  if (destinos == null) return '';
+  if (!destinos.length) return 'Nenhuma transferência registrada';
+  return destinos
+    .map((d) => {
+      const nome = [d.placa, d.modelo].filter(Boolean).join(' - ') || 'Destino não informado';
+      return `${nome} (${String(d.litros).replace('.', ',')} L, ${br(d.data).slice(0, 5)})`;
+    })
+    .join('; ');
+}
+
 // ---------------------------------------------------------------------------
 // Exportação para Excel
 // ---------------------------------------------------------------------------
@@ -355,38 +441,119 @@ function br(dia) {
   return dia ? dia.split('-').reverse().join('/') : '';
 }
 
+const VERDE = 'FF92D050';
+const CINZA = 'FFD9D9D9';
+const AMARELO = 'FFFFF2CC';
+const FORMATO_MOEDA = '"R$"\\ #,##0.00';
+const BORDA = { style: 'thin', color: { argb: 'FFBFBFBF' } };
+const BORDAS = { top: BORDA, left: BORDA, bottom: BORDA, right: BORDA };
+
+/** Agrupa o que o posto cobrou pelo veículo/bombona do sistema (modelo do e-mail). */
+export function agruparResumo(linhas) {
+  const grupos = new Map();
+  for (const l of linhas) {
+    if (l.situacao === 'sem_nota') continue; // o resumo é o que o posto cobra
+    const chave = (l.veiculo || '').trim() || '(sem requisição no sistema)';
+    const g = grupos.get(chave) || { veiculo: chave, qtd: 0, litros: 0, valor: 0 };
+    g.qtd += 1;
+    g.litros += l.litrosSistema ?? l.litrosPosto ?? 0;
+    g.valor += l.valorPosto ?? 0;
+    grupos.set(chave, g);
+  }
+  const lista = [...grupos.values()].sort((a, b) => a.veiculo.localeCompare(b.veiculo, 'pt-BR'));
+  for (const g of lista) {
+    g.litros = Math.round(g.litros * 1000) / 1000;
+    g.valor = Math.round(g.valor * 100) / 100;
+  }
+  const total = {
+    qtd: lista.reduce((s, g) => s + g.qtd, 0),
+    litros: Math.round(lista.reduce((s, g) => s + g.litros, 0) * 1000) / 1000,
+    valor: Math.round(lista.reduce((s, g) => s + g.valor, 0) * 100) / 100,
+  };
+  return { grupos: lista, total };
+}
+
 export async function gerarXlsx(res) {
-  const { utils, write } = await import('xlsx');
-  const wb = utils.book_new();
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Central da Frota';
+  const fonte = { name: 'Calibri', size: 11 };
+  const faixaVerde = { type: 'pattern', pattern: 'solid', fgColor: { argb: VERDE } };
 
-  const resumo = [
-    [`MEDIÇÃO ${res.posto.toUpperCase()} ${br(res.de)} À ${br(res.ate)}`],
-    [],
-    ['', 'Quantidade', 'Valor (R$)'],
-    ['Cobrado pelo posto', res.resumo.posto.qtd, res.resumo.posto.valor],
-    ['Requisições no sistema', res.resumo.sistema.qtd, res.resumo.sistema.valor],
-    ['Diferença', res.resumo.diferenca.qtd, res.resumo.diferenca.valor],
-    [],
-    ['Situação', 'Quantidade'],
-    ...Object.entries(ROTULO_SITUACAO).map(([k, rotulo]) => [rotulo, res.contagem[k] || 0]),
+  // ---- Resumo (modelo enviado por e-mail) ----
+  const ws = wb.addWorksheet('Resumo');
+  ws.columns = [{ width: 44 }, { width: 20 }, { width: 14 }, { width: 16 }];
+  ws.mergeCells('A1:D1');
+  const titulo = ws.getCell('A1');
+  titulo.value = `MEDIÇÃO ${res.posto.toUpperCase()} ${br(res.de).slice(0, 5)} À ${br(res.ate).slice(0, 5)}`;
+  titulo.font = { ...fonte, size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+  titulo.fill = faixaVerde;
+  titulo.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 22;
+
+  const cab = ws.addRow(['VEICULO', 'QTD ABASTECIMENTO', 'QTD LITROS', 'VALOR R$']);
+  cab.eachCell((c) => {
+    c.font = { ...fonte, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = faixaVerde;
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+    c.border = BORDAS;
+  });
+
+  const { grupos, total } = agruparResumo(res.linhas);
+  for (const g of grupos) {
+    const row = ws.addRow([g.veiculo, g.qtd, g.litros, g.valor]);
+    row.eachCell((c, n) => {
+      c.font = fonte;
+      c.border = BORDAS;
+      if (n > 1) c.alignment = { horizontal: 'center' };
+    });
+    row.getCell(4).numFmt = FORMATO_MOEDA;
+  }
+  const linhaTotal = ws.addRow(['Total Geral', total.qtd, total.litros, total.valor]);
+  linhaTotal.eachCell((c, n) => {
+    c.font = { ...fonte, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = faixaVerde;
+    c.border = BORDAS;
+    if (n > 1) c.alignment = { horizontal: 'center' };
+  });
+  linhaTotal.getCell(4).numFmt = FORMATO_MOEDA;
+
+  ws.pageSetup = { fitToPage: true, fitToWidth: 1, fitToHeight: 0, orientation: 'portrait' };
+
+  // ---- Conferência ----
+  const wc = wb.addWorksheet('Conferência', { views: [{ state: 'frozen', ySplit: 1 }] });
+  const colunas = [
+    ['Situação', 24], ['Documento (posto)', 20], ['Data', 12], ['Combustível', 13], ['Código do posto', 16],
+    ['Valor posto (R$)', 16], ['Requisição (sistema)', 20], ['Data sistema', 13], ['Status sistema', 22],
+    ['Veículo / bombona (sistema)', 40], ['Valor sistema (R$)', 16], ['Diferença (R$)', 14],
+    ['Para onde foi o combustível (transferências da bombona/carote)', 70], ['Observações', 50],
   ];
-  const wsResumo = utils.aoa_to_sheet(resumo);
-  wsResumo['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 14 }];
-  utils.book_append_sheet(wb, wsResumo, 'Resumo');
+  wc.columns = colunas.map(([header, width]) => ({ header, width }));
+  const cabC = wc.getRow(1);
+  cabC.eachCell((c) => {
+    c.font = { ...fonte, bold: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CINZA } };
+    c.border = BORDAS;
+    c.alignment = { vertical: 'middle', wrapText: true };
+  });
+  for (const l of res.linhas) {
+    const row = wc.addRow([
+      ROTULO_SITUACAO[l.situacao], l.documento, br(l.data), l.combustivel, l.codigoPosto,
+      l.valorPosto ?? null, l.requisicao || '', br(l.dataSistema), ROTULO_STATUS[l.statusSistema] || '',
+      l.veiculo, l.valorSistema ?? null, l.diferenca ?? null, textoDestinos(l.destinos), l.alertas.join('; '),
+    ]);
+    row.eachCell((c) => {
+      c.font = fonte;
+      c.border = BORDAS;
+      c.alignment = { vertical: 'top', wrapText: true };
+    });
+    for (const n of [6, 11, 12]) row.getCell(n).numFmt = FORMATO_MOEDA;
+    if (l.situacao !== 'confere') {
+      row.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } }; });
+    }
+  }
+  wc.pageSetup = { fitToPage: true, fitToWidth: 1, fitToHeight: 0, orientation: 'landscape' };
+  wc.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: colunas.length } };
 
-  const cab = [
-    'Situação', 'Documento (posto)', 'Data', 'Combustível', 'Código do posto', 'Valor posto (R$)',
-    'Requisição (sistema)', 'Data sistema', 'Status sistema', 'Veículo / bombona (sistema)',
-    'Valor sistema (R$)', 'Diferença (R$)', 'Observações',
-  ];
-  const corpo = res.linhas.map((l) => [
-    ROTULO_SITUACAO[l.situacao], l.documento, br(l.data), l.combustivel, l.codigoPosto,
-    l.valorPosto ?? '', l.requisicao || '', br(l.dataSistema), ROTULO_STATUS[l.statusSistema] || '',
-    l.veiculo, l.valorSistema ?? '', l.diferenca ?? '', l.alertas.join('; '),
-  ]);
-  const wsConf = utils.aoa_to_sheet([cab, ...corpo]);
-  wsConf['!cols'] = [24, 20, 12, 13, 16, 16, 20, 13, 22, 40, 16, 14, 50].map((wch) => ({ wch }));
-  utils.book_append_sheet(wb, wsConf, 'Conferência');
-
-  return write(wb, { type: 'buffer', bookType: 'xlsx' });
+  return Buffer.from(await wb.xlsx.writeBuffer());
 }
