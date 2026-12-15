@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { ConfidentialClientApplication } from '@azure/msal-node';
 import { fetchFrota } from './frotaService.js';
 import { fetchAbastecimento } from './abastecimentoService.js';
+import { registrarComprasRua } from './comprasRua.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
 // ---------------- Supabase (banco Abast) ----------------
@@ -172,6 +173,8 @@ async function getDadosFrota(periodo, force = false) {
 // ---------------- Router ----------------
 export function criarRouterFrota() {
   const r = express.Router();
+  // Peças e serviços da rua (antes do express.json geral: traz foto da nota).
+  registrarComprasRua(r, autenticar);
   r.use(express.json());
 
   // Verificar sessão atual
@@ -186,7 +189,9 @@ export function criarRouterFrota() {
     try {
       const state = crypto.randomBytes(16).toString('hex');
       const redirectUri = enderecoRetorno(req);
-      gravarLogin(req, res, { state });
+      // Aba para voltar depois do login (ex.: link direto /frota?aba=compras).
+      const volta = /^[a-z]{3,20}$/.test(String(req.query.volta || '')) ? String(req.query.volta) : '';
+      gravarLogin(req, res, { state, volta });
       urlDeLogin({ state, redirectUri })
         .then((url) => res.redirect(url))
         .catch((err) => {
@@ -220,7 +225,7 @@ export function criarRouterFrota() {
 
     gravarSessao(req, res, { e: ms.email, n: ms.nome });
     console.log(`[frota] entrou: ${ms.email}`);
-    res.redirect('/frota');
+    res.redirect(pendente.volta ? `/frota?aba=${pendente.volta}` : '/frota');
   });
 
   // Logout

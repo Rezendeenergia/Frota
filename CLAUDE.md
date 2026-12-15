@@ -18,6 +18,7 @@ Dois produtos num serviço só:
   - `estoqueService.js` — placeholder (card "Em breve").
   - `rastreamento.js` — API do rastreamento (login próprio, importação, consultas, evidências, usuários); todo acesso ao Supabase passa por aqui com a chave de serviço.
   - `formatters.js` — moeda e datas em pt-BR.
+  - `comprasRua.js` — aba "Peças e serviços da rua": colaborador de campo lança compra feita fora (placa, KM, fornecedor, valor, pagamento, foto da nota) e o setor de frota confere. Tabela `frota_compras_rua` e bucket privado `frota-notas` no Abast (`database/003_frota_compras_rua.sql`). Rotas `/api/frota/compras-rua*`, registradas antes do `express.json()` geral por causa do tamanho da foto. Tela em `public/compras-rua.js`; link direto `/frota?aba=compras`.
   - `medicao.js` — aba "Medição do posto": lê o borderô em PDF e compara com as requisições (`requests`) do Abast; só leitura; o .xlsx (exceljs) tem aba Resumo no modelo do e-mail e Conferência com o destino das transferências das bombonas. Rotas em `frota.js` (`/api/frota/medicao/*`); tela em `public/medicao.js`.
 - `public/` — `index.html` + `app.js` (TV, tema escuro); `rastreamento.html` + `rastreamento.js`; regras do rastreamento em `fora-horario-core.js` e `ociosidade-core.js`; `xlsx-mini.js` lê a planilha no navegador.
 - `server/test-run.mjs` — roda a agregação de manutenção sobre `server/test-fixture.xlsx` (`node server/test-run.mjs`). Rode depois de mexer na leitura da planilha de manutenção.
@@ -33,7 +34,7 @@ Dois produtos num serviço só:
 
 ## Variáveis (Render)
 
-`SHAREPOINT_CLIENT_ID/SECRET/TENANT_ID`, `MANUTENCAO_SHARE_URL`, `MANUTENCAO_SHEET`, `ABASTECIMENTO_API_URL`, `ABASTECIMENTO_API_KEY`, `RAST_SUPABASE_URL` (opcional), `RAST_SUPABASE_SERVICE_KEY`, `FROTA_SESSION_SECRET` (ou `RAST_SESSION_SECRET` — tem que ser o mesmo valor usado pela Central da Frota). Sem as `RAST_*`/`FROTA_SESSION_SECRET`, a TV funciona e só a aba Monitoramento/`/rastreamento` mostra "não configurado".
+`SHAREPOINT_CLIENT_ID/SECRET/TENANT_ID`, `MANUTENCAO_SHARE_URL`, `MANUTENCAO_SHEET`, `ABASTECIMENTO_API_URL`, `ABASTECIMENTO_API_KEY`, `RAST_SUPABASE_URL` (opcional), `RAST_SUPABASE_SERVICE_KEY`, `FROTA_SESSION_SECRET` (ou `RAST_SESSION_SECRET` — tem que ser o mesmo valor usado pela Central da Frota). Opcionais da aba Peças e serviços da rua: `FROTA_CONFERENTES` (e-mails que conferem; vazio = qualquer pessoa logada), `FROTA_EMAIL_REMETENTE` e `FROTA_EMAIL_AVISO` (aviso por e-mail a cada compra; o app do Azure precisa de Mail.Send). Sem as `RAST_*`/`FROTA_SESSION_SECRET`, a TV funciona e só a aba Monitoramento/`/rastreamento` mostra "não configurado".
 
 ## Cuidados
 

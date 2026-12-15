@@ -155,3 +155,13 @@ Para o financeiro conferir se o que o posto cobra (borderô ou cupons) bate com 
 - **Sem mudança de banco.** Novas dependências: `pdfjs-dist` (leitura do PDF) e `exceljs` (Excel com formatação).
 - Os dados digitados ficam só na tela (não são gravados). Se o histórico das medições for necessário, vai precisar de tabela nova (`.sql` para o dono aplicar).
 
+## Peças e serviços da rua (aba "Peças e serviços da rua" em `/frota`)
+
+Para os colaboradores de campo registrarem, na hora e pelo celular, toda compra feita fora (peça, serviço, borracharia, guincho…). Objetivo: nenhuma conta chegar ao financeiro sem a frota saber.
+
+- **Link direto para o campo:** `/frota?aba=compras` (depois do login a pessoa volta para essa aba).
+- **Campos:** placa (lista do Abast `vehicles`, aceita placa fora da lista com confirmação), data, categoria, KM, o que foi comprado, fornecedor, cidade, valor, forma de pagamento, nº da nota e **foto da nota (obrigatória)** ou PDF. A foto é reduzida no celular (máx. 1600 px) antes de subir.
+- **Conferência:** cada lançamento entra como **A conferir**. Quem está em `FROTA_CONFERENTES` vê todos e pode **Conferir**, **Recusar** (com motivo) ou **Reabrir**; os demais veem só os próprios lançamentos. A nota abre pelo servidor (bucket privado).
+- **Aviso por e-mail (opcional):** com `FROTA_EMAIL_REMETENTE` e `FROTA_EMAIL_AVISO` configurados, cada compra gera um e-mail com os dados e o link para conferir. Usa o mesmo app do Azure (`SHAREPOINT_*`), que precisa da permissão de aplicativo **Mail.Send**. Sem essas variáveis, nada é enviado e a tela funciona normalmente.
+- **Banco:** aplicar `database/003_frota_compras_rua.sql` no Supabase Abast (tabela `frota_compras_rua` + bucket `frota-notas`). RLS ligado sem políticas: só o servidor acessa.
+- **Rotas** (login da Central da Frota): `GET /api/frota/compras-rua/opcoes`, `GET /api/frota/compras-rua`, `POST /api/frota/compras-rua`, `GET /api/frota/compras-rua/:id/nota`, `POST /api/frota/compras-rua/:id/conferir`.

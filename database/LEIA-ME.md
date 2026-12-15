@@ -8,3 +8,5 @@ Aplique no **SQL Editor do Supabase** na ordem numérica.
 | Arquivo | Descrição | Aplicado? |
 |---------|-----------|-----------|
 | `001_frota_manut_registros.sql` | Tabela `frota_manut_registros` — histórico de manutenção importado via CSV | ☐ |
+| `002_frota_manut_fornecedor_vu_qtd.sql` | Fornecedor, valor unitário e quantidade em `frota_manut_registros` | ☐ |
+| `003_frota_compras_rua.sql` | Tabela `frota_compras_rua` + pasta privada `frota-notas` — peças e serviços comprados na rua | ☐ |
