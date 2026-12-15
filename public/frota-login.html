@@ -126,11 +126,17 @@
         sessao_expirada:    'Sua sessão expirou. Clique em entrar de novo.',
         banco:              'Erro interno ao verificar sua conta. Tente de novo mais tarde.'
       };
-      var codigo = new URLSearchParams(location.search).get('erro');
+      var params = new URLSearchParams(location.search);
+      var codigo = params.get('erro');
+      // Volta para a aba de origem depois do login (ex.: compras da rua).
+      var volta = params.get('volta');
+      if (volta && /^[a-z]{3,20}$/.test(volta)) {
+        document.getElementById('entrar').href = '/api/frota/microsoft?volta=' + volta;
+      }
       if (codigo) {
         document.getElementById('erro-texto').textContent = mensagens[codigo] || 'Não foi possível entrar. Tente de novo.';
         document.getElementById('erro').hidden = false;
-        history.replaceState(null, '', '/frota/login');
+        history.replaceState(null, '', '/frota/login' + (volta ? '?volta=' + encodeURIComponent(volta) : ''));
       }
       document.getElementById('entrar').addEventListener('click', function () {
         this.setAttribute('aria-busy', 'true');

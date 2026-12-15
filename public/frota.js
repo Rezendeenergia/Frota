@@ -191,7 +191,7 @@ function esc(s) {
 async function api(caminho, opts = {}) {
   const r = await fetch('/api/frota' + caminho, opts);
   if (r.status === 401) {
-    window.location.href = '/frota/login?erro=sessao_expirada';
+    window.location.href = '/frota/login?erro=sessao_expirada&volta=' + encodeURIComponent(abaAtiva);
     throw new Error('Sessão expirada.');
   }
   if (!r.ok) {
@@ -207,7 +207,13 @@ async function api(caminho, opts = {}) {
 // Estado global
 // ------------------------------------------------------------------ //
 
-let abaAtiva = 'indicadores';
+// Aba inicial pela URL (ex.: /frota?aba=compras, link direto para o campo).
+let abaAtiva = (() => {
+  const a = new URLSearchParams(location.search).get('aba');
+  return a && /^[a-z]{3,20}$/.test(a) ? a : 'indicadores';
+})();
+// Abas que não dependem de /api/frota/dados (abrem na hora, sem esperar a planilha).
+const ABAS_SEM_DADOS = new Set(['compras']);
 // Dados detalhados de abastecimento (carregados da rota /abastecimento-detalhado)
 let _abastDetalhado = null;
 let _abastDetalhadoPeriodo = null;
@@ -309,7 +315,7 @@ async function iniciar() {
   try {
     eu = await api('/eu');
   } catch {
-    window.location.href = '/frota/login';
+    window.location.href = '/frota/login' + (abaAtiva !== 'indicadores' ? '?volta=' + encodeURIComponent(abaAtiva) : '');
     return;
   }
 
@@ -357,6 +363,16 @@ async function iniciar() {
     document.body.style.overflow = '';
   }
 
+  // Abre na aba pedida na URL
+  if (!TITULOS_ABA[abaAtiva]) abaAtiva = 'indicadores';
+  if (abaAtiva !== 'indicadores') trocarAba(abaAtiva);
+
+  // Abas de lançamento abrem na hora; os dados gerais carregam em segundo plano.
+  if (ABAS_SEM_DADOS.has(abaAtiva)) {
+    api('/dados?periodo=' + periodoAbast).then((d) => { dadosGlobais = d; }).catch(() => {});
+    return;
+  }
+
   // Carrega dados
   await carregarDados();
 }
@@ -398,6 +414,7 @@ const TITULOS_ABA = {
   medicao:      'Medição do posto',
   manutencao:   'Manutenção',
   monitoramento: 'Monitoramento',
+  compras:      'Peças e serviços da rua',
 };
 
 function trocarAba(nome) {
@@ -409,7 +426,9 @@ function trocarAba(nome) {
   // Atualiza título no topbar
   const elTit = document.getElementById('topbarTitulo');
   if (elTit) elTit.textContent = TITULOS_ABA[nome] || nome;
-  if (dadosGlobais) renderizarAba(nome);
+  if (dadosGlobais || ABAS_SEM_DADOS.has(nome)) renderizarAba(nome);
+  // Mantém a aba no endereço (permite favoritar / mandar o link)
+  history.replaceState(null, '', nome === 'indicadores' ? '/frota' : '/frota?aba=' + nome);
 }
 
 function renderizarAba(nome) {
@@ -424,6 +443,7 @@ function renderizarAba(nome) {
   else if (nome === 'medicao') { renderMedicao(); return; }
   else if (nome === 'manutencao') { renderManutencao().then(() => configurarManutencao()); return; }
   else if (nome === 'monitoramento') { renderMonitoramento(); return; }
+  else if (nome === 'compras') { renderComprasRua(); return; }
 }
 
 // ------------------------------------------------------------------ //
