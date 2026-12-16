@@ -557,45 +557,82 @@ function cardInd(label, valor, classe, detalhe, id) {
 function htmlLocacao(d) {
   const loc = d.locacao || {};
   const veiculos = loc.veiculos || [];
-  const aviso = d.erroVeiculos
-    ? `<div class="aviso-erro">⚠️ ${esc(d.erroVeiculos)}</div>` : '';
+  const doCustosFixos = loc.fonte === 'custos_fixos';
+  const avisos = [];
+  if (!doCustosFixos && d.erroVeiculos) avisos.push(d.erroVeiculos);
+  if (loc.erroCustosFixos) avisos.push(loc.erroCustosFixos);
+  const aviso = avisos.map((a) => `<div class="aviso-erro">⚠️ ${esc(a)}</div>`).join('');
+  const fonte = doCustosFixos
+    ? `<p class="loc-fonte">Contratos e valores vêm do <strong>Custos Fixos</strong>; marca, modelo e setor vêm do cadastro do abastecimento.</p>`
+    : `<p class="loc-fonte">Dados da planilha de veículos do SharePoint.</p>`;
 
   if (!veiculos.length) {
-    return aviso + '<div class="estado-global">Nenhum veículo locado encontrado.</div>';
+    return aviso + fonte + '<div class="estado-global">Nenhum veículo locado encontrado.</div>';
   }
+
+  const ct = loc.contratos || {};
+  const embarc = loc.embarcacoes || [];
+  const qtdAlerta = (ct.vencidos || []).length + (ct.vencendo || []).length;
 
   // Cards de topo
   const cards = `
     <div class="indicadores-grid">
       ${cardInd('Veículos locados', veiculos.length, '', '')}
-      ${cardInd('Custo total', moeda(loc.custoTotal), 'laranja', '/mês')}
+      ${cardInd('Custo dos veículos', moeda(loc.custoTotal), 'laranja', '/mês')}
       ${cardInd('Valor médio', moeda(loc.valorMedio), '', 'por veículo/mês')}
       ${cardInd('Locadoras', loc.qtdLocadoras ?? '—', '', '')}
+      ${doCustosFixos ? cardInd('Embarcações locadas', embarc.length, '', moeda(loc.custoEmbarcacoes) + '/mês') : ''}
+      ${doCustosFixos ? cardInd('Contratos a renovar', qtdAlerta, qtdAlerta ? 'laranja' : '', `vencidos ou vencendo em ${ct.diasAviso || 60} dias`) : ''}
     </div>`;
 
-  // Por tipo de veículo (qtd + valor)
-  const porTipo = loc.porTipo || [];
-  const maxTipo = porTipo[0]?.valor || 1;
-  const barrasTipo = porTipo.map((g) => `
+  const barras = (lista) => {
+    const max = lista[0]?.valor || 1;
+    return lista.map((g) => `
     <div class="grupo-item">
       <span class="grupo-nome">${esc(g.chave)}</span>
-      <div class="grupo-barra-wrap"><div class="grupo-barra" style="width:${Math.round(g.valor / maxTipo * 100)}%"></div></div>
+      <div class="grupo-barra-wrap"><div class="grupo-barra" style="width:${Math.round(g.valor / max * 100)}%"></div></div>
       <span class="grupo-qtd">${g.qtd}</span>
       <span class="grupo-valor">${moeda(g.valor)}</span>
     </div>`).join('');
+  };
+  const barrasTipo = barras(loc.porTipo || []);
+  const barrasLoc = barras(loc.porLocadora || []);
 
-  // Por locadora (qtd + valor)
-  const porLoc = loc.porLocadora || [];
-  const maxLoc = porLoc[0]?.valor || 1;
-  const barrasLoc = porLoc.map((g) => `
-    <div class="grupo-item">
-      <span class="grupo-nome">${esc(g.chave)}</span>
-      <div class="grupo-barra-wrap"><div class="grupo-barra" style="width:${Math.round(g.valor / maxLoc * 100)}%"></div></div>
-      <span class="grupo-qtd">${g.qtd}</span>
-      <span class="grupo-valor">${moeda(g.valor)}</span>
-    </div>`).join('');
+  const dataBrL = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—');
+  const chipSit = (v) => {
+    if (v.situacao === 'vencido') return `<span class="chip chip-corretiva">Vencido há ${Math.abs(v.diasParaFim)} d</span>`;
+    if (v.situacao === 'vence_logo') return `<span class="chip chip-serv">Vence em ${v.diasParaFim} d</span>`;
+    if (v.situacao === 'em_dia') return `<span class="chip chip-preventiva">Em dia</span>`;
+    if (v.situacao === 'sem_fim') return `<span class="chip">Sem data de fim</span>`;
+    return '';
+  };
 
-  const rows = veiculos.map((v) => `
+  // Contratos vencidos / vencendo
+  const alertas = [...(ct.vencidos || []), ...(ct.vencendo || [])];
+  const blocoAlertas = alertas.length ? `
+    <div class="secao">
+      <h3 class="secao-titulo">Contratos para renovar ou encerrar (${alertas.length})</h3>
+      <div class="tabela-wrap"><table>
+        <thead><tr><th>Placa / código</th><th>Descrição</th><th>Locadora</th><th>Fim do contrato</th><th>Situação</th><th style="text-align:right">Valor/mês</th></tr></thead>
+        <tbody>${alertas.map((v) => `<tr>
+          <td><strong>${esc(v.placa || v.tag)}</strong></td><td>${esc(v.descricao)}</td><td>${esc(v.locadora)}</td>
+          <td>${dataBrL(v.dataFim)}</td><td>${chipSit(v)}</td>
+          <td style="text-align:right;font-weight:600">${moeda(v.valorMensal)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>` : '';
+
+  const rows = veiculos.map((v) => doCustosFixos ? `
+    <tr>
+      <td><strong>${esc(v.placa)}</strong></td>
+      <td>${esc([v.marca, v.modelo].filter(Boolean).join(' ') || v.descricao)}${v.ano ? ` <span class="loc-sub">${esc(v.ano)}</span>` : ''}</td>
+      <td><span class="chip">${esc(v.tipo)}</span></td>
+      <td>${esc(v.setor || '—')}</td>
+      <td>${esc(v.locadora)}</td>
+      <td>${dataBrL(v.dataInicio)} a ${dataBrL(v.dataFim)}</td>
+      <td>${v.diaVencimento ? 'dia ' + esc(v.diaVencimento) : '—'}</td>
+      <td>${chipSit(v)}</td>
+      <td style="text-align:right;font-weight:600">${moeda(v.valorMensal)}</td>
+    </tr>` : `
     <tr>
       <td><strong>${esc(v.placa)}</strong></td>
       <td>${esc(v.marca)} ${esc(v.modelo)}</td>
@@ -605,10 +642,41 @@ function htmlLocacao(d) {
       <td>${esc(v.locadora)}</td>
       <td style="text-align:right;font-weight:600">${v.valorMensal != null ? moeda(v.valorMensal) : '—'}</td>
     </tr>`).join('');
+  const cabecalho = doCustosFixos
+    ? '<th>Placa</th><th>Veículo</th><th>Tipo</th><th>Setor</th><th>Locadora</th><th>Contrato</th><th>Vencimento</th><th>Situação</th><th style="text-align:right">Valor/mês</th>'
+    : '<th>Placa</th><th>Veículo</th><th>Tipo</th><th>Ano</th><th>Combustível</th><th>Locadora</th><th style="text-align:right">Valor/mês</th>';
+
+  const blocoEmbarc = embarc.length ? `
+    <div class="secao">
+      <h3 class="secao-titulo">Embarcações locadas (${embarc.length}) · ${moeda(loc.custoEmbarcacoes)}/mês</h3>
+      <div class="tabela-wrap"><table>
+        <thead><tr><th>Código</th><th>Descrição</th><th>Locador</th><th>Localidade</th><th>Vencimento</th><th>Situação</th><th style="text-align:right">Valor/mês</th></tr></thead>
+        <tbody>${embarc.map((v) => `<tr>
+          <td><strong>${esc(v.tag)}</strong></td><td>${esc(v.descricao)}</td><td>${esc(v.locadora)}</td><td>${esc(v.localidade || '—')}</td>
+          <td>${v.diaVencimento ? 'dia ' + esc(v.diaVencimento) : '—'}</td><td>${chipSit(v)}</td>
+          <td style="text-align:right;font-weight:600">${moeda(v.valorMensal)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>` : '';
+
+  // Conferência entre Custos Fixos e o cadastro do abastecimento
+  const cf = loc.conferencia || {};
+  const itensConf = [];
+  if ((cf.semCadastroAbast || []).length) itensConf.push(`<li><strong>${cf.semCadastroAbast.length} com contrato no Custos Fixos mas sem cadastro no abastecimento:</strong> ${cf.semCadastroAbast.map((v) => esc(v.placa)).join(', ')}</li>`);
+  if ((cf.cadastradoComoProprio || []).length) itensConf.push(`<li><strong>${cf.cadastradoComoProprio.length} com contrato de locação mas cadastrados como próprios no abastecimento:</strong> ${cf.cadastradoComoProprio.map((v) => esc(v.placa)).join(', ')}</li>`);
+  if ((cf.locadosSemContrato || []).length) itensConf.push(`<li><strong>${cf.locadosSemContrato.length} marcados como locados no abastecimento sem contrato no Custos Fixos:</strong> ${cf.locadosSemContrato.map((v) => esc(v.placa) + (v.tipo ? ` <span class="loc-sub">${esc(v.tipo)}</span>` : '')).join(', ')}</li>`);
+  const blocoConf = doCustosFixos ? `
+    <div class="secao">
+      <h3 class="secao-titulo">Conferência entre os sistemas</h3>
+      ${itensConf.length
+        ? `<p class="loc-fonte">Veículos que aparecem diferente no Custos Fixos e no cadastro do abastecimento. Acerte no sistema certo para os números baterem.</p><ul class="loc-conf">${itensConf.join('')}</ul>`
+        : '<p class="loc-fonte">Tudo batendo: todo veículo com contrato está cadastrado como locado no abastecimento.</p>'}
+    </div>` : '';
 
   return `
     ${aviso}
+    ${fonte}
     ${cards}
+    ${blocoAlertas}
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.5rem;margin-bottom:.25rem">
       ${barrasTipo ? `<div class="secao"><h3 class="secao-titulo">Por tipo de veículo</h3><div class="grupo-lista">${barrasTipo}</div></div>` : ''}
       ${barrasLoc  ? `<div class="secao"><h3 class="secao-titulo">Por locadora</h3><div class="grupo-lista">${barrasLoc}</div></div>` : ''}
@@ -617,17 +685,13 @@ function htmlLocacao(d) {
       <h3 class="secao-titulo">Veículos locados (${veiculos.length})</h3>
       <div class="tabela-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>Placa</th><th>Veículo</th><th>Tipo</th>
-              <th>Ano</th><th>Combustível</th><th>Locadora</th>
-              <th style="text-align:right">Valor/mês</th>
-            </tr>
-          </thead>
+          <thead><tr>${cabecalho}</tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
-    </div>`;
+    </div>
+    ${blocoEmbarc}
+    ${blocoConf}`;
 }
 
 // ------------------------------------------------------------------ //
