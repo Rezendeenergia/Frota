@@ -213,7 +213,7 @@ let abaAtiva = (() => {
   return a && /^[a-z]{3,20}$/.test(a) ? a : 'indicadores';
 })();
 // Abas que não dependem de /api/frota/dados (abrem na hora, sem esperar a planilha).
-const ABAS_SEM_DADOS = new Set(['compras']);
+const ABAS_SEM_DADOS = new Set(['compras', 'manutencao']);
 // Dados detalhados de abastecimento (carregados da rota /abastecimento-detalhado)
 let _abastDetalhado = null;
 let _abastDetalhadoPeriodo = null;
@@ -414,21 +414,25 @@ const TITULOS_ABA = {
   medicao:      'Medição do posto',
   manutencao:   'Manutenção',
   monitoramento: 'Monitoramento',
-  compras:      'Peças e serviços da rua',
+  compras:      'Manutenção',
 };
 
 function trocarAba(nome) {
   abaAtiva = nome;
   // Atualiza nav items da sidebar
+  // "compras" (link do campo) é uma sub-aba da Manutenção
+  const abaMenu = nome === 'compras' ? 'manutencao' : nome;
   document.querySelectorAll('.nav-item[data-aba]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.aba === nome);
+    b.classList.toggle('active', b.dataset.aba === abaMenu);
   });
   // Atualiza título no topbar
   const elTit = document.getElementById('topbarTitulo');
   if (elTit) elTit.textContent = TITULOS_ABA[nome] || nome;
   if (dadosGlobais || ABAS_SEM_DADOS.has(nome)) renderizarAba(nome);
   // Mantém a aba no endereço (permite favoritar / mandar o link)
-  history.replaceState(null, '', nome === 'indicadores' ? '/frota' : '/frota?aba=' + nome);
+  // (a aba Manutenção acrescenta a sub-aba e a OS aberta: ver manutencao-os.js)
+  if (nome !== 'manutencao' && nome !== 'compras')
+    history.replaceState(null, '', nome === 'indicadores' ? '/frota' : '/frota?aba=' + nome);
 }
 
 function renderizarAba(nome) {
@@ -441,9 +445,9 @@ function renderizarAba(nome) {
   else if (nome === 'locacao') el.innerHTML = htmlLocacao(dadosGlobais);
   else if (nome === 'abastecimento') { renderAbastecimento(); return; }
   else if (nome === 'medicao') { renderMedicao(); return; }
-  else if (nome === 'manutencao') { renderManutencao().then(() => configurarManutencao()); return; }
+  else if (nome === 'manutencao') { renderManutencaoAbas(); return; }
   else if (nome === 'monitoramento') { renderMonitoramento(); return; }
-  else if (nome === 'compras') { renderComprasRua(); return; }
+  else if (nome === 'compras') { renderManutencaoAbas('compras'); return; }
 }
 
 // ------------------------------------------------------------------ //
@@ -1549,7 +1553,8 @@ function atualizarManut() {
 }
 
 async function renderManutencao() {
-  const el = document.getElementById('conteudo');
+  // Dentro da aba Manutenção o painel fica na sub-aba "Painel" (ver manutencao-os.js)
+  const el = document.getElementById('manutSub') || document.getElementById('conteudo');
   el.innerHTML = htmlManutencaoShell();
   popularSelectsManut();
 

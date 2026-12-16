@@ -14,6 +14,7 @@ import { ConfidentialClientApplication } from '@azure/msal-node';
 import { fetchFrota } from './frotaService.js';
 import { fetchAbastecimento } from './abastecimentoService.js';
 import { registrarComprasRua } from './comprasRua.js';
+import { registrarOs } from './manutencaoOs.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
 // ---------------- Supabase (banco Abast) ----------------
@@ -175,6 +176,8 @@ export function criarRouterFrota() {
   const r = express.Router();
   // Peças e serviços da rua (antes do express.json geral: traz foto da nota).
   registrarComprasRua(r, autenticar);
+  // Ordens de serviço de manutenção (anexos de orçamento e NF).
+  registrarOs(r, autenticar);
   r.use(express.json());
 
   // Verificar sessão atual
