@@ -586,15 +586,20 @@ function htmlLocacao(d) {
       ${doCustosFixos ? cardInd('Contratos a renovar', qtdAlerta, qtdAlerta ? 'laranja' : '', `vencidos ou vencendo em ${ct.diasAviso || 60} dias`) : ''}
     </div>`;
 
+  // Barras horizontais: tamanho proporcional ao valor/mês; quantidade e valor ao lado.
   const barras = (lista) => {
-    const max = lista[0]?.valor || 1;
-    return lista.map((g) => `
-    <div class="grupo-item">
-      <span class="grupo-nome">${esc(g.chave)}</span>
-      <div class="grupo-barra-wrap"><div class="grupo-barra" style="width:${Math.round(g.valor / max * 100)}%"></div></div>
-      <span class="grupo-qtd">${g.qtd}</span>
-      <span class="grupo-valor">${moeda(g.valor)}</span>
-    </div>`).join('');
+    const max = Math.max(...lista.map((g) => g.valor || 0), 1);
+    return lista.map((g) => {
+      const pct = Math.max(2, Math.round((g.valor || 0) / max * 100));
+      return `
+    <div class="hbar-linha" title="${esc(g.chave)}: ${g.qtd} veículo(s), ${moeda(g.valor)}/mês">
+      <span class="hbar-nome">${esc(g.chave)}</span>
+      <div class="hbar-trilho">
+        <div class="hbar-barra" style="width:calc((100% - 12rem) * ${pct / 100})"></div>
+        <span class="hbar-valor">${moeda(g.valor)} <span class="hbar-qtd">· ${g.qtd} ${g.qtd === 1 ? 'veículo' : 'veículos'}</span></span>
+      </div>
+    </div>`;
+    }).join('');
   };
   const barrasTipo = barras(loc.porTipo || []);
   const barrasLoc = barras(loc.porLocadora || []);
@@ -678,9 +683,9 @@ function htmlLocacao(d) {
     ${fonte}
     ${cards}
     ${blocoAlertas}
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.5rem;margin-bottom:.25rem">
-      ${barrasTipo ? `<div class="secao"><h3 class="secao-titulo">Por tipo de veículo</h3><div class="grupo-lista">${barrasTipo}</div></div>` : ''}
-      ${barrasLoc  ? `<div class="secao"><h3 class="secao-titulo">Por locadora</h3><div class="grupo-lista">${barrasLoc}</div></div>` : ''}
+    <div class="hbar-grade">
+      ${barrasTipo ? `<div class="secao"><h3 class="secao-titulo">Por tipo de veículo (valor/mês)</h3><div class="hbar-lista">${barrasTipo}</div></div>` : ''}
+      ${barrasLoc  ? `<div class="secao"><h3 class="secao-titulo">Por locadora (valor/mês)</h3><div class="hbar-lista">${barrasLoc}</div></div>` : ''}
     </div>
     <div class="secao">
       <h3 class="secao-titulo">Veículos locados (${veiculos.length})</h3>
