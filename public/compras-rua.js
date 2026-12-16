@@ -101,9 +101,12 @@ function _crEstilo() {
   document.head.appendChild(st);
 }
 
+// Dentro da aba Manutenção a tela fica na sub-aba "Compras da rua".
+function _crAlvo() { return document.getElementById('manutSub') || document.getElementById('conteudo'); }
+
 async function renderComprasRua() {
   _crEstilo();
-  const el = document.getElementById('conteudo');
+  const el = _crAlvo();
   if (!_cr.opcoes) {
     el.innerHTML = '<div class="estado-global"><span class="spinner"></span> Carregando…</div>';
     try {
@@ -119,7 +122,7 @@ async function renderComprasRua() {
 }
 
 function _crDesenhar() {
-  const el = document.getElementById('conteudo');
+  const el = _crAlvo();
   const conf = _cr.opcoes.podeConferir;
   el.innerHTML = `
     <div class="cr-wrap">

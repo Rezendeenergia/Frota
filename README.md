@@ -155,7 +155,7 @@ Para o financeiro conferir se o que o posto cobra (borderô ou cupons) bate com 
 - **Sem mudança de banco.** Novas dependências: `pdfjs-dist` (leitura do PDF) e `exceljs` (Excel com formatação).
 - Os dados digitados ficam só na tela (não são gravados). Se o histórico das medições for necessário, vai precisar de tabela nova (`.sql` para o dono aplicar).
 
-## Peças e serviços da rua (aba "Peças e serviços da rua" em `/frota`)
+## Peças e serviços da rua (sub-aba "Compras da rua" da Manutenção em `/frota`)
 
 Para os colaboradores de campo registrarem, na hora e pelo celular, toda compra feita fora (peça, serviço, borracharia, guincho…). Objetivo: nenhuma conta chegar ao financeiro sem a frota saber.
 
@@ -165,3 +165,30 @@ Para os colaboradores de campo registrarem, na hora e pelo celular, toda compra 
 - **Aviso por e-mail (opcional):** com `FROTA_EMAIL_REMETENTE` e `FROTA_EMAIL_AVISO` configurados, cada compra gera um e-mail com os dados e o link para conferir. Usa o mesmo app do Azure (`SHAREPOINT_*`), que precisa da permissão de aplicativo **Mail.Send**. Sem essas variáveis, nada é enviado e a tela funciona normalmente.
 - **Banco:** aplicar `database/003_frota_compras_rua.sql` no Supabase Abast (tabela `frota_compras_rua` + bucket `frota-notas`). RLS ligado sem políticas: só o servidor acessa.
 - **Rotas** (login da Central da Frota): `GET /api/frota/compras-rua/opcoes`, `GET /api/frota/compras-rua`, `POST /api/frota/compras-rua`, `GET /api/frota/compras-rua/:id/nota`, `POST /api/frota/compras-rua/:id/conferir`.
+
+## Ordens de serviço (sub-aba "Ordens de serviço" da Manutenção em `/frota`)
+
+A aba **Manutenção** tem sub-abas: **Painel** (gráficos da planilha importada, como antes), **Ordens de serviço**, **Compras da rua** e **Plano de manutenção** (em construção). Endereço: `/frota?aba=manutencao&sub=os&os=<id>`.
+
+Etapas de cada OS:
+
+1. **Inserção:** placa, centro de custo (sugere o setor do veículo), KM e horímetro (sugere o último informado no abastecimento), tipo (corretiva, preventiva, preditiva), data de entrada, oficina e descrição. A OS recebe o número `OS-AAAA-NNNN`.
+2. **Cotação:** um ou mais fornecedores com valor, prazo e orçamento anexado (foto ou PDF). "Pedir aprovação por e-mail" manda as cotações para quem aprova. Ao aprovar uma cotação, a OS passa para o pagamento.
+3. **Pedido de pagamento:** forma de pagamento, vencimento, nº e anexo da nota fiscal. Vai por e-mail para o grupo do financeiro (`FROTA_EMAIL_FINANCEIRO`).
+4. **Conclusão:** data e KM de saída (não aceita KM menor que o de entrada).
+
+Também dá para **corrigir os dados** ou **cancelar** (com motivo) enquanto a OS está aberta. Tudo fica na **linha do tempo** da OS.
+
+**Quem pode o quê** (variáveis no Render, e-mails separados por vírgula; vazio = qualquer pessoa logada):
+
+| Variável | Para quê |
+|---|---|
+| `FROTA_GESTORES` | Abrir OS, incluir cotação, pedir pagamento, concluir, cancelar |
+| `FROTA_APROVADORES` | Aprovar cotação até o limite (vazio = qualquer gestor) |
+| `FROTA_LIMITE_APROVACAO` | Valor em R$ acima do qual só a Presidência aprova (vazio = sem alçada) |
+| `FROTA_APROVADORES_PRESIDENCIA` | Presidência: aprova qualquer valor e recebe o pedido de aprovação acima do limite |
+| `FROTA_EMAIL_FINANCEIRO` | Grupo do financeiro que recebe o pedido de pagamento |
+
+E-mails só saem com `FROTA_EMAIL_REMETENTE` configurado e o app do Azure com permissão Mail.Send.
+
+**Banco:** aplicar `database/004_frota_os.sql` (depois do 003) no Supabase Abast. Rotas: `GET /api/frota/os/opcoes`, `GET /api/frota/os/ultimo-km?placa=`, `GET /api/frota/os`, `GET /api/frota/os/:id`, `POST /api/frota/os`, `POST /api/frota/os/:id/{editar,cotacoes,pedir-aprovacao,aprovar,pagamento,concluir,cancelar}`, `POST /api/frota/os/:id/cotacoes/:cid/remover`, `GET /api/frota/os/:id/cotacoes/:cid/anexo`, `GET /api/frota/os/:id/nf`.

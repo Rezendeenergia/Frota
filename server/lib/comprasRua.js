@@ -19,11 +19,11 @@
 
 import express from 'express';
 import crypto from 'node:crypto';
-import { ConfidentialClientApplication } from '@azure/msal-node';
+import {
+  sb, q, texto, dataIso, numero, hojeSantarem, enviarEmail, htmlEmail, permitido,
+  moedaBr, dataBr, BUCKET, TIPOS_ARQUIVO, MAX_ARQUIVO,
+} from './frotaComum.js';
 
-const SB_URL = (process.env.RAST_SUPABASE_URL || 'https://horvznvaytzhwrmwjwxv.supabase.co').replace(/\/$/, '');
-const SB_KEY = process.env.RAST_SUPABASE_SERVICE_KEY || '';
-const BUCKET = 'frota-notas';
 const TABELA = 'frota_compras_rua';
 
 export const CATEGORIAS = [
@@ -47,60 +47,6 @@ export const FORMAS_PAGAMENTO = [
   'Ainda não pago (fornecedor vai cobrar)',
   'Outro',
 ];
-
-const TIPOS_ARQUIVO = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' };
-const MAX_ARQUIVO = 10 * 1024 * 1024;
-
-// ---------------- Supabase ----------------
-const q = (v) => encodeURIComponent(String(v));
-
-async function sb(caminho, { method = 'GET', body, headers = {}, raw = false } = {}) {
-  if (!SB_KEY) throw Object.assign(new Error('Banco não configurado (RAST_SUPABASE_SERVICE_KEY).'), { status: 503 });
-  const ehBinario = body instanceof Uint8Array;
-  const res = await fetch(`${SB_URL}${caminho}`, {
-    method,
-    headers: {
-      apikey: SB_KEY,
-      Authorization: `Bearer ${SB_KEY}`,
-      ...(body !== undefined && !ehBinario ? { 'Content-Type': 'application/json' } : {}),
-      ...headers,
-    },
-    body: body === undefined ? undefined : ehBinario ? body : JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`Supabase ${method} ${caminho.split('?')[0]}: ${res.status} ${txt.slice(0, 200)}`);
-  }
-  if (raw) return res;
-  if (res.status === 204) return null;
-  const t = await res.text();
-  return t ? JSON.parse(t) : null;
-}
-
-// ---------------- Validação ----------------
-function texto(v, max = 300) {
-  return String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
-}
-function dataIso(v) {
-  const s = String(v || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const d = new Date(`${s}T12:00:00Z`);
-  return Number.isNaN(d.getTime()) ? null : s;
-}
-function hojeSantarem() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santarem' }).format(new Date());
-}
-function numero(v) {
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
-  let t = String(v).trim().replace(/[R$\s]/g, '');
-  // "1.234,56" ou "150,5" → vírgula é o decimal; "150.50" → ponto é o decimal.
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
-  else if (!/^\d+\.\d{1,2}$/.test(t)) t = t.replace(/\./g, '');
-  const n = t === '' ? NaN : Number(t);
-  return Number.isFinite(n) ? n : NaN;
-}
 
 export function validarCompra(c, hoje = hojeSantarem()) {
   const erros = [];
@@ -147,58 +93,21 @@ export function validarCompra(c, hoje = hojeSantarem()) {
   };
 }
 
-function listaEmails(v) {
-  return String(v || '').split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
-}
-function podeConferir(email) {
-  const lista = listaEmails(process.env.FROTA_CONFERENTES);
-  return lista.length === 0 || lista.includes(String(email || '').toLowerCase());
-}
+const podeConferir = (email) => permitido('FROTA_CONFERENTES', email);
 
 // ---------------- E-mail de aviso (opcional) ----------------
-let _msal = null;
-async function tokenGraph() {
-  const { SHAREPOINT_CLIENT_ID: id, SHAREPOINT_CLIENT_SECRET: seg, SHAREPOINT_TENANT_ID: ten } = process.env;
-  if (!id || !seg || !ten) throw new Error('Credenciais do Azure não configuradas.');
-  _msal ||= new ConfidentialClientApplication({ auth: { clientId: id, clientSecret: seg, authority: `https://login.microsoftonline.com/${ten}` } });
-  const r = await _msal.acquireTokenByClientCredential({ scopes: ['https://graph.microsoft.com/.default'] });
-  return r.accessToken;
-}
-
-const escHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-const moedaBr = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const dataBr = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
-
 async function avisarPorEmail(reg, linkBase) {
-  const remetente = process.env.FROTA_EMAIL_REMETENTE;
-  const para = listaEmails(process.env.FROTA_EMAIL_AVISO);
-  if (!remetente || !para.length) return;
   const linhas = [
     ['Placa', reg.placa], ['Data', dataBr(reg.data_compra)], ['Categoria', reg.categoria],
     ['O que foi comprado', reg.descricao], ['Fornecedor', reg.fornecedor + (reg.cidade ? ` (${reg.cidade})` : '')],
     ['Valor', moedaBr(reg.valor)], ['Pagamento', reg.forma_pagamento], ['KM', reg.km ?? '—'],
     ['Nota', reg.numero_nota || '—'], ['Lançado por', reg.criado_por_nome || reg.criado_por_email],
   ];
-  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#1d2433">
-    <h2 style="color:#F7931E;margin:0 0 8px">Nova compra na rua — ${escHtml(reg.placa)}</h2>
-    <table cellpadding="6" style="border-collapse:collapse">${linhas.map(([k, v]) =>
-      `<tr><td style="color:#667;border-bottom:1px solid #eee">${escHtml(k)}</td><td style="border-bottom:1px solid #eee"><b>${escHtml(v)}</b></td></tr>`).join('')}</table>
-    <p><a href="${escHtml(linkBase)}/frota?aba=compras">Abrir na Central da Frota para conferir</a></p></div>`;
-  const token = await tokenGraph();
-  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(remetente)}/sendMail`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: {
-        subject: `Compra na rua: ${reg.placa} · ${moedaBr(reg.valor)} · ${reg.fornecedor}`,
-        body: { contentType: 'HTML', content: html },
-        toRecipients: para.map((address) => ({ emailAddress: { address } })),
-      },
-      saveToSentItems: false,
-    }),
-    signal: AbortSignal.timeout(20000),
+  await enviarEmail({
+    para: process.env.FROTA_EMAIL_AVISO,
+    assunto: `Compra na rua: ${reg.placa} · ${moedaBr(reg.valor)} · ${reg.fornecedor}`,
+    html: htmlEmail(`Nova compra na rua — ${reg.placa}`, linhas, `${linkBase}/frota?aba=compras`, 'Abrir na Central da Frota para conferir'),
   });
-  if (!res.ok) throw new Error(`sendMail ${res.status}`);
 }
 
 // ---------------- Rotas ----------------
