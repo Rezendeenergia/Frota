@@ -7,6 +7,7 @@
 //   ABASTECIMENTO_API_URL / ABASTECIMENTO_API_KEY — já usadas pelo painel TV
 
 import { fetchAbastecimento } from './abastecimentoService.js';
+import { carregarLocacao } from './locacaoCustosFixos.js';
 
 const SHARE_URL = process.env.VEICULOS_SHARE_URL || '';
 
@@ -166,12 +167,19 @@ function agruparComValor(lista, campoChave, campoValor) {
 // --------------------------------------------------------------------------
 
 export async function fetchFrota(periodo = '30dias') {
-  const [veiculos, abastecimento] = await Promise.all([
+  const [veiculos, abastecimento, custosFixos] = await Promise.all([
     getVeiculos(),
     fetchAbastecimento(periodo).catch((err) => ({ disponivel: false, motivo: String(err?.message || err) })),
+    // Locação pelo Custos Fixos (null = não configurado → usa a planilha).
+    carregarLocacao().catch((err) => {
+      console.error('[frota] Custos Fixos:', err?.message || err);
+      return { erro: 'Não foi possível ler as locações do Custos Fixos agora; mostrando a planilha.' };
+    }),
   ]);
 
-  const { locados, proprios, erro: erroVeiculos } = veiculos;
+  const cf = custosFixos && !custosFixos.erro ? custosFixos : null;
+  const { proprios, erro: erroVeiculos } = veiculos;
+  const locados = cf ? cf.veiculos : veiculos.locados;
   const todos = [...locados, ...proprios];
 
   // Totais de locação
@@ -203,7 +211,9 @@ export async function fetchFrota(periodo = '30dias') {
       porTipoLocado,
       porTipoProprio,
     },
-    locacao: {
+    locacao: cf || {
+      fonte: 'planilha',
+      erroCustosFixos: custosFixos?.erro || null,
       veiculos: locados,
       custoTotal: custoLocacaoMensal,
       valorMedio: locados.length ? custoLocacaoMensal / locados.length : 0,

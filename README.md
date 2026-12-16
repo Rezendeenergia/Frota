@@ -141,6 +141,15 @@ Tabelas `rast_usuarios`, `rast_importacoes`, `rast_viagens`, `rast_ociosidade`, 
 
 Sem essas variáveis, o painel da TV e a Central da Frota continuam funcionando normalmente; só a aba Monitoramento/`/rastreamento` mostra "não configurado".
 
+## Locação (aba "Locação" em `/frota`)
+
+Veículos e embarcações locados, com valor mensal, vindos do **Custos Fixos** (outro sistema, outro Supabase: `cuksaultanoskhctxsox`, tabela `alugueis`, tipos `Veículo` e `Embarcação`, placa no campo `tag`).
+
+- **Acesso só de leitura:** o Frota não usa a chave do Custos Fixos. Lá existe a função `frota.locacoes()` (só as colunas necessárias, sem CPF/CNPJ) e o usuário `frota_leitura`, que só executa essa função (`database/006_custosfixos_frota_leitura.sql`, roda **no Custos Fixos**). O servidor conecta pelo pooler com `CUSTOSFIXOS_DB_URL` (`server/lib/locacaoCustosFixos.js`, dependência `pg`), cache de 10 min.
+- **Dados do veículo** (marca, modelo, ano, setor) vêm do cadastro do Abast (`vehicles`), ligados pela placa.
+- **Tela:** cards (quantidade, custo, valor médio, locadoras, embarcações, contratos a renovar), contratos vencidos ou vencendo em 60 dias, por tipo, por locadora, lista de veículos (contrato, dia de vencimento, situação), embarcações e **conferência** entre os sistemas: contrato sem cadastro no abastecimento, contrato de veículo cadastrado como próprio, e veículo marcado como locado no abastecimento sem contrato (barcos ficam fora da conferência porque os códigos são diferentes nos dois sistemas).
+- **Sem `CUSTOSFIXOS_DB_URL`** (ou se o Custos Fixos não responder) a aba continua usando a planilha `VEICULOS_SHARE_URL`, como antes, com um aviso.
+
 ## Medição do posto (aba "Medição do posto" em `/frota`)
 
 Para o financeiro conferir se o que o posto cobra (borderô ou cupons) bate com as requisições do sistema de abastecimento: mesma quantidade e mesmo valor.
