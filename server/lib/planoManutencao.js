@@ -145,7 +145,7 @@ export function situacaoItem(item, u = {}, hoje = hojeSantarem()) {
   return { situacao, gatilhos: gat, previsto: datas[0] || null };
 }
 
-async function carregarPlano({ placa = '', incluirInativos = false } = {}) {
+export async function carregarPlano({ placa = '', incluirInativos = false } = {}) {
   const hoje = hojeSantarem();
   const filtros = [];
   if (placa) filtros.push(`placa=eq.${q(placa)}`);

@@ -15,6 +15,7 @@ import { fetchFrota } from './frotaService.js';
 import { fetchAbastecimento } from './abastecimentoService.js';
 import { registrarComprasRua } from './comprasRua.js';
 import { registrarOs } from './manutencaoOs.js';
+import { registrarIndicadoresGestao } from './indicadoresGestao.js';
 import { registrarPlano } from './planoManutencao.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
@@ -181,6 +182,8 @@ export function criarRouterFrota() {
   registrarOs(r, autenticar);
   // Plano de manutenção (preventivas) e alerta diário.
   registrarPlano(r, autenticar);
+  // Resumo da gestão da manutenção para a aba Indicadores.
+  registrarIndicadoresGestao(r, autenticar);
   r.use(express.json());
 
   // Verificar sessão atual

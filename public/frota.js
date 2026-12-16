@@ -441,7 +441,7 @@ function renderizarAba(nome) {
   const spin = document.getElementById('carregando');
   if (spin) spin.style.display = 'none';
 
-  if (nome === 'indicadores') el.innerHTML = htmlIndicadores(dadosGlobais);
+  if (nome === 'indicadores') { el.innerHTML = htmlIndicadores(dadosGlobais); renderGestaoIndicadores(); }
   else if (nome === 'locacao') el.innerHTML = htmlLocacao(dadosGlobais);
   else if (nome === 'abastecimento') { renderAbastecimento(); return; }
   else if (nome === 'medicao') { renderMedicao(); return; }
@@ -534,6 +534,7 @@ function htmlIndicadores(d) {
   return `
     ${aviso}
     ${cards}
+    <div id="indGestao"></div>
     ${abastResumido}
     ${manutResumido}
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1.5rem">
