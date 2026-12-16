@@ -141,6 +141,17 @@ Tabelas `rast_usuarios`, `rast_importacoes`, `rast_viagens`, `rast_ociosidade`, 
 
 Sem essas variáveis, o painel da TV e a Central da Frota continuam funcionando normalmente; só a aba Monitoramento/`/rastreamento` mostra "não configurado".
 
+## Indicadores — Gestão da manutenção (aba "Indicadores" em `/frota`)
+
+Logo abaixo dos cards da frota, a área **Gestão da manutenção** mostra o que precisa de atenção (`server/lib/indicadoresGestao.js`, tela `public/indicadores-gestao.js`, rota `GET /api/frota/indicadores/gestao`):
+
+- **Cards** (cada um leva para a tela certa): plano vencido/chegando, OS para aprovar (com o total pela menor cotação), OS em cotação, OS aprovadas sem pedido de pagamento, compras da rua a conferir e e-mails enviados nos últimos 30 dias (com falhas).
+- **OS que precisam de aprovação:** OS em cotação em que alguém clicou "Pedir aprovação" e que têm pelo menos uma cotação. Mostra a menor cotação, há quantos dias espera e se a alçada é da Presidência (`FROTA_LIMITE_APROVACAO`); o botão diz "Aprovar" para quem pode aprovar aquele valor.
+- **OS em cotação:** as demais OS na etapa de cotação, das mais antigas para as mais novas, com quantas cotações já têm.
+- **Plano de manutenção:** contagem por situação e a lista do que está vencido ou chegando (até 15 itens).
+- **E-mails:** quantos por tipo (compras da rua, aprovação, pagamento, alerta do plano), a partir de `frota_emails_log`.
+- Se uma fonte falhar, só aquele bloco mostra o aviso. Sem mudança de banco.
+
 ## Locação (aba "Locação" em `/frota`)
 
 Veículos e embarcações locados, com valor mensal, vindos do **Custos Fixos** (outro sistema, outro Supabase: `cuksaultanoskhctxsox`, tabela `alugueis`, tipos `Veículo` e `Embarcação`, placa no campo `tag`).
