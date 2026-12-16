@@ -106,6 +106,7 @@ async function avisarPorEmail(reg, linkBase) {
   await enviarEmail({
     para: process.env.FROTA_EMAIL_AVISO,
     assunto: `Compra na rua: ${reg.placa} · ${moedaBr(reg.valor)} · ${reg.fornecedor}`,
+    tipo: 'compra_rua',
     html: htmlEmail(`Nova compra na rua — ${reg.placa}`, linhas, `${linkBase}/frota?aba=compras`, 'Abrir na Central da Frota para conferir'),
   });
 }

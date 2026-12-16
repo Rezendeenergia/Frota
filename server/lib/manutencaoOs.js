@@ -133,6 +133,7 @@ async function avisar(tipo, os, base, extra = {}) {
     if (lim !== null && menor > lim) linhas.push(['Alçada', `Acima de ${moedaBr(lim)}: aprovação da Presidência`]);
     return enviarEmail({
       para: aprovadoresPara(menor),
+      tipo: 'os_aprovacao',
       assunto: `Aprovar cotação: ${os.numero} · ${os.placa}`,
       html: htmlEmail(`Cotação para aprovar — ${os.numero}`, linhas, link, 'Abrir a OS para aprovar'),
     });
@@ -142,6 +143,7 @@ async function avisar(tipo, os, base, extra = {}) {
       ['Vencimento', dataBr(os.vencimento) || '—'], ['Nota fiscal', os.numero_nf || '—'], ['Aprovado por', os.aprovado_por || '—']);
     return enviarEmail({
       para: process.env.FROTA_EMAIL_FINANCEIRO,
+      tipo: 'os_pagamento',
       assunto: `Pedido de pagamento: ${os.numero} · ${os.fornecedor} · ${moedaBr(os.valor_aprovado)}`,
       html: htmlEmail(`Pedido de pagamento — ${os.numero}`, linhas, link, 'Abrir a OS'),
     });
@@ -410,6 +412,17 @@ export function registrarOs(r, autenticar) {
         obs_conclusao: texto(req.body?.obs, 1000) || null, concluido_por: req.usuario.email,
       });
       await historico(id, req.usuario.email, 'Concluiu a OS', `${dataBr(data)}${kmSaida !== null ? ` · KM ${kmSaida}` : ''}`);
+      // Preventiva do plano: a conclusão vira a "última execução" do item.
+      if (os.plano_item_id) {
+        await sb(`/rest/v1/frota_plano_itens?id=eq.${os.plano_item_id}`, {
+          method: 'PATCH',
+          body: {
+            ultima_data: data, ultimo_km: kmSaida ?? os.km ?? null, ultimo_horimetro: os.horimetro ?? null,
+            os_aberta_id: null, atualizado_em: new Date().toISOString(),
+          },
+        }).then(() => historico(id, req.usuario.email, 'Renovou o plano de manutenção'))
+          .catch((e) => console.warn('[os] plano não renovado:', e?.message || e));
+      }
       delete os.nf_path;
       res.json({ os });
     } catch (err) { falha(res, err, 'concluir a OS'); }
@@ -425,6 +438,10 @@ export function registrarOs(r, autenticar) {
         status: 'cancelada', motivo_cancelamento: motivo, cancelado_por: req.usuario.email, cancelado_em: new Date().toISOString(),
       });
       await historico(id, req.usuario.email, 'Cancelou a OS', motivo);
+      if (os.plano_item_id) {
+        await sb(`/rest/v1/frota_plano_itens?id=eq.${os.plano_item_id}&os_aberta_id=eq.${id}`, { method: 'PATCH', body: { os_aberta_id: null } })
+          .catch((e) => console.warn('[os] plano não liberado:', e?.message || e));
+      }
       delete os.nf_path;
       res.json({ os });
     } catch (err) { falha(res, err, 'cancelar a OS'); }

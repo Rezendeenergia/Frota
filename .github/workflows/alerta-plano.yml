@@ -1,0 +1,35 @@
+# Alerta diário do plano de manutenção.
+# Chama a Central da Frota todo dia às 7h (Santarém), que manda por e-mail as
+# preventivas vencidas e próximas para FROTA_EMAIL_PLANO.
+#
+# Configurar no GitHub (Settings → Secrets and variables → Actions):
+#   FROTA_URL        — endereço do serviço (ex.: https://frota-xyni.onrender.com)
+#   FROTA_CRON_TOKEN — o mesmo valor da variável FROTA_CRON_TOKEN no Render
+name: Alerta do plano de manutenção
+
+on:
+  schedule:
+    - cron: '0 10 * * 1-6'   # 10h UTC = 7h em Santarém, segunda a sábado
+  workflow_dispatch: {}
+
+jobs:
+  alerta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enviar alerta
+        env:
+          FROTA_URL: ${{ secrets.FROTA_URL }}
+          FROTA_CRON_TOKEN: ${{ secrets.FROTA_CRON_TOKEN }}
+        run: |
+          if [ -z "$FROTA_URL" ] || [ -z "$FROTA_CRON_TOKEN" ]; then
+            echo "Segredos FROTA_URL/FROTA_CRON_TOKEN não configurados; nada a fazer."; exit 0
+          fi
+          # 1ª chamada acorda o serviço (plano free do Render dorme); tenta até 3 vezes.
+          for i in 1 2 3; do
+            code=$(curl -s -o resp.json -w '%{http_code}' --max-time 90 -X POST \
+              -H "X-Cron-Token: $FROTA_CRON_TOKEN" "$FROTA_URL/api/frota/plano/alerta") || code=000
+            echo "Tentativa $i: HTTP $code"; cat resp.json 2>/dev/null; echo
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          exit 1

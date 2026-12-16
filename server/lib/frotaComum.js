@@ -38,6 +38,18 @@ export async function sb(caminho, { method = 'GET', body, headers = {}, raw = fa
   return t ? JSON.parse(t) : null;
 }
 
+/** GET paginado (o Supabase devolve no máx. 1000 linhas por vez). A consulta precisa de `order` com desempate. */
+export async function sbTodos(caminho, max = 100000) {
+  const todas = [];
+  const sep = caminho.includes('?') ? '&' : '?';
+  for (let off = 0; off < max; off += 1000) {
+    const pag = (await sb(`${caminho}${sep}limit=1000&offset=${off}`)) || [];
+    todas.push(...pag);
+    if (pag.length < 1000) break;
+  }
+  return todas;
+}
+
 /** Sobe um arquivo (foto/PDF) em base64 para o bucket. Devolve { caminho, tipo } ou lança erro de validação. */
 export function lerArquivoBase64(base64, tipo) {
   tipo = String(tipo || '').toLowerCase();
@@ -116,26 +128,41 @@ async function tokenGraph() {
  * Envia e-mail pela caixa FROTA_EMAIL_REMETENTE (o app do Azure precisa de
  * Mail.Send). Sem remetente ou sem destinatário, não faz nada.
  */
-export async function enviarEmail({ para, assunto, html }) {
+export async function enviarEmail({ para, assunto, html, tipo = 'outro' }) {
   const remetente = process.env.FROTA_EMAIL_REMETENTE;
   const destinos = (Array.isArray(para) ? para : listaEmails(para)).filter(Boolean);
   if (!remetente || !destinos.length) return false;
-  const token = await tokenGraph();
-  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(remetente)}/sendMail`, {
+  try {
+    const token = await tokenGraph();
+    const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(remetente)}/sendMail`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          subject: assunto,
+          body: { contentType: 'HTML', content: html },
+          toRecipients: destinos.map((address) => ({ emailAddress: { address } })),
+        },
+        saveToSentItems: false,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw new Error(`sendMail ${res.status}`);
+    registrarEmail(tipo, assunto, destinos, true);
+    return true;
+  } catch (err) {
+    registrarEmail(tipo, assunto, destinos, false, err?.message);
+    throw err;
+  }
+}
+
+// Guarda cada envio em frota_emails_log (para o card de e-mails dos Indicadores).
+// Falha aqui nunca atrapalha o envio.
+function registrarEmail(tipo, assunto, destinos, ok, erro = null) {
+  sb('/rest/v1/frota_emails_log', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: {
-        subject: assunto,
-        body: { contentType: 'HTML', content: html },
-        toRecipients: destinos.map((address) => ({ emailAddress: { address } })),
-      },
-      saveToSentItems: false,
-    }),
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) throw new Error(`sendMail ${res.status}`);
-  return true;
+    body: { tipo, assunto: String(assunto || '').slice(0, 300), para: destinos.join(', ').slice(0, 1000), ok, erro: erro ? String(erro).slice(0, 300) : null },
+  }).catch(() => {});
 }
 
 /** Tabela de rótulo/valor para o corpo dos e-mails. */
