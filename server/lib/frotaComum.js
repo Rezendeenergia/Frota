@@ -59,14 +59,14 @@ export function lerArquivoBase64(base64, tipo) {
   if (bytes.length > MAX_ARQUIVO) return { erro: 'Arquivo maior que 10 MB.' };
   return { bytes, tipo, ext: TIPOS_ARQUIVO[tipo] };
 }
-export async function subirArquivo(caminho, bytes, tipo) {
-  await sb(`/storage/v1/object/${BUCKET}/${caminho.split('/').map(q).join('/')}`, {
-    method: 'POST', body: bytes, headers: { 'Content-Type': tipo },
+export async function subirArquivo(caminho, bytes, tipo, { bucket = BUCKET, substituir = false } = {}) {
+  await sb(`/storage/v1/object/${bucket}/${caminho.split('/').map(q).join('/')}`, {
+    method: 'POST', body: bytes, headers: { 'Content-Type': tipo, ...(substituir ? { 'x-upsert': 'true' } : {}) },
   });
 }
 /** Envia ao navegador um arquivo do bucket (o bucket é privado). */
-export async function enviarArquivo(res, caminho, tipo, nome) {
-  const arq = await sb(`/storage/v1/object/${BUCKET}/${caminho.split('/').map(q).join('/')}`, { raw: true });
+export async function enviarArquivo(res, caminho, tipo, nome, bucket = BUCKET) {
+  const arq = await sb(`/storage/v1/object/${bucket}/${caminho.split('/').map(q).join('/')}`, { raw: true });
   res.setHeader('Content-Type', tipo || 'application/octet-stream');
   res.setHeader('Cache-Control', 'private, max-age=3600');
   res.setHeader('Content-Disposition', `inline; filename="${nome}.${TIPOS_ARQUIVO[tipo] || 'bin'}"`);

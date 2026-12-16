@@ -213,7 +213,7 @@ let abaAtiva = (() => {
   return a && /^[a-z]{3,20}$/.test(a) ? a : 'indicadores';
 })();
 // Abas que não dependem de /api/frota/dados (abrem na hora, sem esperar a planilha).
-const ABAS_SEM_DADOS = new Set(['compras', 'manutencao']);
+const ABAS_SEM_DADOS = new Set(['compras', 'manutencao', 'veiculos']);
 // Dados detalhados de abastecimento (carregados da rota /abastecimento-detalhado)
 let _abastDetalhado = null;
 let _abastDetalhadoPeriodo = null;
@@ -409,6 +409,7 @@ function mostrarErroGlobal(msg) {
 
 const TITULOS_ABA = {
   indicadores:  'Indicadores',
+  veiculos:     'Veículos',
   locacao:      'Locação',
   abastecimento:'Abastecimento',
   medicao:      'Medição do posto',
@@ -442,6 +443,7 @@ function renderizarAba(nome) {
   if (spin) spin.style.display = 'none';
 
   if (nome === 'indicadores') { el.innerHTML = htmlIndicadores(dadosGlobais); renderGestaoIndicadores(); }
+  else if (nome === 'veiculos') { renderVeiculos(); return; }
   else if (nome === 'locacao') el.innerHTML = htmlLocacao(dadosGlobais);
   else if (nome === 'abastecimento') { renderAbastecimento(); return; }
   else if (nome === 'medicao') { renderMedicao(); return; }
