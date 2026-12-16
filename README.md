@@ -168,7 +168,7 @@ Para os colaboradores de campo registrarem, na hora e pelo celular, toda compra 
 
 ## Ordens de serviço (sub-aba "Ordens de serviço" da Manutenção em `/frota`)
 
-A aba **Manutenção** tem sub-abas: **Painel** (gráficos da planilha importada, como antes), **Ordens de serviço**, **Compras da rua** e **Plano de manutenção** (em construção). Endereço: `/frota?aba=manutencao&sub=os&os=<id>`.
+A aba **Manutenção** tem sub-abas: **Painel** (gráficos da planilha importada, como antes), **Ordens de serviço**, **Compras da rua** e **Plano de manutenção**. Endereço: `/frota?aba=manutencao&sub=os&os=<id>`.
 
 Etapas de cada OS:
 
@@ -192,3 +192,20 @@ Também dá para **corrigir os dados** ou **cancelar** (com motivo) enquanto a O
 E-mails só saem com `FROTA_EMAIL_REMETENTE` configurado e o app do Azure com permissão Mail.Send.
 
 **Banco:** aplicar `database/004_frota_os.sql` (depois do 003) no Supabase Abast. Rotas: `GET /api/frota/os/opcoes`, `GET /api/frota/os/ultimo-km?placa=`, `GET /api/frota/os`, `GET /api/frota/os/:id`, `POST /api/frota/os`, `POST /api/frota/os/:id/{editar,cotacoes,pedir-aprovacao,aprovar,pagamento,concluir,cancelar}`, `POST /api/frota/os/:id/cotacoes/:cid/remover`, `GET /api/frota/os/:id/cotacoes/:cid/anexo`, `GET /api/frota/os/:id/nf`.
+
+## Plano de manutenção (sub-aba "Plano de manutenção" da Manutenção em `/frota`)
+
+Calendário das preventivas da frota. Endereço: `/frota?aba=manutencao&sub=plano`.
+
+- **Item do plano** = um serviço de um veículo (ex.: troca de óleo) com intervalo em **KM**, **horas de horímetro** e/ou **dias**; vence o que chegar primeiro. Cada intervalo tem um aviso (padrão 1.000 km, 50 h, 15 dias). No cadastro dá para marcar **várias placas de uma vez** (também por setor).
+- **Base do cálculo:** a última execução (data, KM, horímetro). KM e horímetro atuais = o maior valor informado no sistema de abastecimento (`requests`); sem abastecimento, usa o KM do cadastro do veículo.
+- **Situação:** vencida, próxima (dentro do aviso), em dia ou "sem última execução" (falta base para calcular).
+- **Calendário do mês:** KM e horas viram data prevista pela média de uso dos últimos 60 dias; as vencidas aparecem no dia de hoje.
+- **Gerar OS:** abre uma OS preventiva já preenchida e ligada ao item. Quando essa OS é **concluída**, o item se renova sozinho (data e KM de saída viram a nova base). Se a OS for cancelada, o item volta a ficar livre. "Feito" registra uma execução feita sem OS.
+- **Alerta diário por e-mail** (segunda a sábado, 7h de Santarém) com as vencidas e próximas, para `FROTA_EMAIL_PLANO`. O GitHub Actions (`.github/workflows/alerta-plano.yml`) chama `POST /api/frota/plano/alerta` com o cabeçalho `X-Cron-Token`. Configure:
+  - Render: `FROTA_CRON_TOKEN` (texto aleatório longo) e `FROTA_EMAIL_PLANO`.
+  - GitHub → Settings → Secrets and variables → Actions: `FROTA_URL` (ex.: `https://frota-xyni.onrender.com`) e `FROTA_CRON_TOKEN` (o mesmo valor).
+  - Um gestor também pode mandar na hora pelo botão "Enviar alerta".
+- **E-mails enviados** (compras da rua, aprovação, pagamento, alerta do plano) ficam registrados em `frota_emails_log`, para os Indicadores.
+- **Banco:** aplicar `database/005_frota_plano.sql` (depois do 004) no Supabase Abast.
+- **Rotas:** `GET /api/frota/plano`, `POST /api/frota/plano`, `POST /api/frota/plano/:id/{editar,executado,ativo,gerar-os}`, `POST /api/frota/plano/alerta`.

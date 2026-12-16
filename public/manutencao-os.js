@@ -5,7 +5,7 @@
 //   Painel             → gráficos atuais (renderManutencao em frota.js)
 //   Ordens de serviço  → abertura e andamento das OS em etapas
 //   Compras da rua     → compras-rua.js
-//   Plano de manutenção→ em breve
+//   Plano de manutenção→ plano-manutencao.js
 //
 // Endereço: /frota?aba=manutencao&sub=os&os=<id>  (link do campo: ?aba=compras)
 // Usa moeda(), esc(), api() de frota.js e o estilo cr-* de compras-rua.js.
@@ -44,7 +44,7 @@ function renderManutencaoAbas(subPedida) {
   if (sub === 'painel') renderManutencao().then(() => configurarManutencao());
   else if (sub === 'compras') renderComprasRua();
   else if (sub === 'os') renderOs(url.get('os'));
-  else _osPlanoEmBreve();
+  else renderPlano();
 }
 
 function _osUrl() {
@@ -52,16 +52,6 @@ function _osUrl() {
   if (_manutSubAtiva && _manutSubAtiva !== 'painel') p.set('sub', _manutSubAtiva);
   if (_manutSubAtiva === 'os' && _os.aberta) p.set('os', _os.aberta);
   history.replaceState(null, '', '/frota?' + p.toString());
-}
-
-function _osPlanoEmBreve() {
-  document.getElementById('manutSub').innerHTML = `
-    <div class="cr-form cr-sucesso">
-      <div class="big">🗓️</div>
-      <h3>Plano de manutenção</h3>
-      <p class="cr-intro">Em construção: calendário das preventivas por veículo (KM, horas ou dias),
-        lista de vencidas e próximas, e abertura automática da OS.</p>
-    </div>`;
 }
 
 // ------------------------------------------------------------------ //

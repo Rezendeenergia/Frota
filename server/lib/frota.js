@@ -15,6 +15,7 @@ import { fetchFrota } from './frotaService.js';
 import { fetchAbastecimento } from './abastecimentoService.js';
 import { registrarComprasRua } from './comprasRua.js';
 import { registrarOs } from './manutencaoOs.js';
+import { registrarPlano } from './planoManutencao.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
 // ---------------- Supabase (banco Abast) ----------------
@@ -178,6 +179,8 @@ export function criarRouterFrota() {
   registrarComprasRua(r, autenticar);
   // Ordens de serviço de manutenção (anexos de orçamento e NF).
   registrarOs(r, autenticar);
+  // Plano de manutenção (preventivas) e alerta diário.
+  registrarPlano(r, autenticar);
   r.use(express.json());
 
   // Verificar sessão atual
