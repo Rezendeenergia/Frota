@@ -84,6 +84,18 @@ Logo abaixo dos cards da frota, a área **Gestão da manutenção** mostra o que
 - **E-mails:** quantos por tipo (compras da rua, aprovação, pagamento, alerta do plano), a partir de `frota_emails_log`.
 - Se uma fonte falhar, só aquele bloco mostra o aviso. Sem mudança de banco.
 
+## Veículos (aba "Veículos" em `/frota`)
+
+Cadastro completo da frota: junta o cadastro do abastecimento (`vehicles` do Abast), os documentos e a localidade guardados na Central (`frota_veiculos`) e os contratos do Custos Fixos (`server/lib/veiculos.js`, tela `public/veiculos.js`, SQL `database/007_frota_veiculos.sql`).
+
+- **Frota completa:** lista com busca (placa, código, modelo, RENAVAM, chassi), filtros (categoria, localidade, propriedade, setor) e CSV. Cards: itens, patrimônio (soma do valor NF/FIPE dos próprios), licenciamento atrasado/vencendo em 30 dias e itens com pendência.
+- **Ficha do veículo** (clique na linha ou `/frota?aba=veiculos&v=<placa>`): cadastro, documentos (RENAVAM, chassi, UF, nome no CRLV, último exercício pago, vencimento do licenciamento, valor NF/FIPE, CRLV em PDF), localidade com histórico, contrato do Custos Fixos, OS, plano de manutenção e últimos abastecimentos.
+- **Vencimentos:** licenciamento por mês e lista com a situação (atrasado, vence em até 30 dias, em dia, a confirmar).
+- **Localidades:** veículos por localidade e lista do que precisa atualizar (sem localidade ou sem atualizar há mais de 30 dias). Qualquer pessoa logada pode informar onde o veículo está; cada mudança fica em `frota_localidades_hist` com data e autor.
+- **Pendências:** o que falta em cada cadastro (fora do abastecimento, sem RENAVAM/chassi/CRLV, licenciamento atrasado, sem setor, sem localidade, próprio sem valor NF/FIPE, locado sem contrato no Custos Fixos).
+- **Importar** (só gestores, `FROTA_GESTORES`): recebe o `index.html` do site antigo da frota, lê as listas de veículos e CRLVs e grava em `frota_veiculos` e na pasta privada `frota-docs`. Pode repetir: atualiza pelo código (placa ou código do equipamento) e não sobrescreve localidade já informada na Central. Os dados do arquivo (RENAVAM, chassi, CRLVs) não entram no repositório.
+- Editar documentos e enviar CRLV: só gestores. Código do item = placa sem traço; sem placa, o código do equipamento.
+
 ## Locação (aba "Locação" em `/frota`)
 
 Veículos e embarcações locados, com valor mensal, vindos do **Custos Fixos** (outro sistema, outro Supabase: `cuksaultanoskhctxsox`, tabela `alugueis`, tipos `Veículo` e `Embarcação`, placa no campo `tag`).
