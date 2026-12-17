@@ -1,6 +1,7 @@
 # Frota — Central da Frota
 
-Sistema da frota em `/frota` (login Microsoft): Indicadores, Veículos, Locação, Abastecimento, Medição do posto, Manutenção (painel, OS, compras da rua, plano) e Monitoramento (rastreamento, embutido num `<iframe>` e também em `/rastreamento`: importa as planilhas do rastreador e analisa **viagens fora do horário** e **motor ligado parado**, com histórico e evidências; mesma sessão da Central, sem login próprio).
+Sistema da frota em `/frota` (login Microsoft): Indicadores, Veículos, Locação, Abastecimento, Medição do posto, Manutenção (painel, OS, compras da rua, plano).
+- A página de rastreamento (`/rastreamento`, aba Monitoramento) foi retirada a pedido do dono (dez/2026); `/rastreamento` redireciona para `/frota`. As tabelas `rast_*`/`cust_*` continuam no Abast (não apagar sem o dono pedir).
 
 - O antigo painel de TV (`/`, `/api/painel`) foi retirado a pedido do dono (dez/2026); `/` e endereços desconhecidos redirecionam para `/frota`.
 - Produção: Render, serviço "Frota" (plano free, deploy automático na `main`).
@@ -9,11 +10,10 @@ Sistema da frota em `/frota` (login Microsoft): Indicadores, Veículos, Locaçã
 
 ## Estrutura
 
-- `server/index.js` — Express (ES modules): rotas `/api/frota`, rastreamento e arquivos de `public/`; `/` redireciona para `/frota`.
+- `server/index.js` — Express (ES modules): rotas `/api/frota` e arquivos de `public/`; `/` redireciona para `/frota`.
 - `server/lib/`:
   - `sharepoint.js` — Graph com client credentials (mesmo app do CromFolgas, variáveis `SHAREPOINT_*`).
   - `abastecimentoService.js` — consome `GET /api/painel-tv` do Abast com `X-API-Key` (`ABASTECIMENTO_API_URL`, `ABASTECIMENTO_API_KEY`); o contrato da resposta está documentado aqui.
-  - `rastreamento.js` — API do rastreamento (login próprio, importação, consultas, evidências, usuários); todo acesso ao Supabase passa por aqui com a chave de serviço.
   - `comprasRua.js` — aba "Peças e serviços da rua": colaborador de campo lança compra feita fora (placa, KM, fornecedor, valor, pagamento, foto da nota) e o setor de frota confere. Tabela `frota_compras_rua` e bucket privado `frota-notas` no Abast (`database/003_frota_compras_rua.sql`). Rotas `/api/frota/compras-rua*`, registradas antes do `express.json()` geral por causa do tamanho da foto. Tela em `public/compras-rua.js` (sub-aba "Compras da rua" da Manutenção); link direto `/frota?aba=compras`.
   - `frotaComum.js` — funções comuns dos lançamentos (Supabase Abast com chave de serviço, anexos no bucket `frota-notas`, validação, datas de Santarém, e-mail pelo Graph).
   - `manutencaoOs.js` — ordens de serviço da aba Manutenção, em etapas: cotação → pedido de pagamento → execução → concluída (ou cancelada), com linha do tempo. Alçada: acima de `FROTA_LIMITE_APROVACAO` só a Presidência aprova. Tabelas `frota_os*` (`database/004_frota_os.sql`). Rotas `/api/frota/os*`. Tela em `public/manutencao-os.js`, que também monta as sub-abas da Manutenção (Painel, Ordens de serviço, Compras da rua, Plano).
@@ -23,20 +23,12 @@ Sistema da frota em `/frota` (login Microsoft): Indicadores, Veículos, Locaçã
   - `locacaoCustosFixos.js` — aba "Locação": contratos de veículos e embarcações lidos do Supabase **Custos Fixos** (`cuksaultanoskhctxsox`) pela função `frota.locacoes()` com o usuário só-leitura `frota_leitura` (`database/006_custosfixos_frota_leitura.sql`, roda no Custos Fixos), via `CUSTOSFIXOS_DB_URL` (pacote `pg`); junta com `vehicles` do Abast pela placa e mostra conferência entre os sistemas. Sem a variável, cai na planilha `VEICULOS_SHARE_URL`. Se mudar a tabela `alugueis` no Custos Fixos, ajuste a função.
   - `veiculos.js` — aba "Veículos": cadastro completo (lista, ficha, vencimentos do licenciamento, localidades com histórico, pendências) juntando `vehicles` do Abast, `frota_veiculos`/`frota_localidades_hist` (`database/007_frota_veiculos.sql`) e os contratos do Custos Fixos. CRLVs no bucket privado `frota-docs`. Importa o `index.html` do site antigo da frota pela tela (`POST /api/frota/veiculos/importar-site`). Tela em `public/veiculos.js`.
   - `medicao.js` — aba "Medição do posto": lê o borderô em PDF e compara com as requisições (`requests`) do Abast; só leitura; o .xlsx (exceljs) tem aba Resumo no modelo do e-mail e Conferência com o destino das transferências das bombonas. Rotas em `frota.js` (`/api/frota/medicao/*`); tela em `public/medicao.js`.
-- `public/` — `frota.html` + `frota.js` e as telas da Central; `rastreamento.html` + `rastreamento.js`; regras do rastreamento em `fora-horario-core.js` e `ociosidade-core.js`; `xlsx-mini.js` lê a planilha no navegador.
+- `public/` — `frota.html` + `frota.js` e as telas da Central.
 - Rodar local: `npm install && npm run dev`.
-
-## Regras do rastreamento
-
-- Expediente: segunda a sexta 08h–19h, sábado 08h–12h; domingo e feriado o dia todo é fora de horário. Viagem que encosta no horário proibido conta inteira; viagens de até 1 km são ignoradas. Feriados municipais e pontos facultativos são cadastrados na tela.
-- Motor ligado parado: trechos com mais de 5 min; litros = horas × L/h (editável) e R$ = litros × preço médio pago no período (`fuel_records` do Abast).
-- Sem duplicidade: arquivo repetido é recusado (hash SHA-256) e cada viagem/trecho é identificado por veículo + início + fim. Todas as viagens são guardadas, então mudar uma regra vale também para o histórico.
-- Tabelas `rast_usuarios`, `rast_importacoes`, `rast_viagens`, `rast_ociosidade`, `rast_config`, funções `rast_importar` e `rast_precos`, bucket privado `rast-evidencias`. RLS ligado sem políticas: só o servidor acessa; o navegador nunca recebe chave do Supabase.
-- Login único com a Central da Frota: mesmo cookie de sessão (`frota_sess`, criado em `/frota/login` por `server/lib/frota.js`) é lido também por `server/lib/rastreamento.js` — `FROTA_SESSION_SECRET`/`RAST_SESSION_SECRET` precisam ser o mesmo valor nas duas rotas. No 1º acesso de cada pessoa ela é criada em `rast_usuarios` como `operador`/`ativo`; `admin` e `ativo` são geridos na própria aba "Usuários", não existe mais login/senha separados do Rastreamento.
 
 ## Variáveis (Render)
 
-`SHAREPOINT_CLIENT_ID/SECRET/TENANT_ID`, `VEICULOS_SHARE_URL`, `ABASTECIMENTO_API_URL`, `ABASTECIMENTO_API_KEY`, `RAST_SUPABASE_URL` (opcional), `RAST_SUPABASE_SERVICE_KEY`, `FROTA_SESSION_SECRET` (ou `RAST_SESSION_SECRET` — tem que ser o mesmo valor usado pela Central da Frota). Opcionais das OS: `FROTA_GESTORES` (quem abre e movimenta OS; vazio = todos), `FROTA_APROVADORES`, `FROTA_LIMITE_APROVACAO` (R$) e `FROTA_APROVADORES_PRESIDENCIA` (acima do limite só eles aprovam), `FROTA_EMAIL_FINANCEIRO` (grupo do financeiro, recebe o pedido de pagamento). Plano: `FROTA_EMAIL_PLANO` (quem recebe o alerta diário), `FROTA_CRON_TOKEN` (mesmo valor no segredo do GitHub Actions), `FROTA_URL_PUBLICA` (opcional, link dos e-mails). Locação: `CUSTOSFIXOS_DB_URL` (conexão do usuário `frota_leitura` no pooler do Custos Fixos; sem ela usa a planilha). Opcionais da aba Peças e serviços da rua: `FROTA_CONFERENTES` (e-mails que conferem; vazio = qualquer pessoa logada), `FROTA_EMAIL_REMETENTE` e `FROTA_EMAIL_AVISO` (aviso por e-mail a cada compra; o app do Azure precisa de Mail.Send). Sem as `RAST_*`/`FROTA_SESSION_SECRET`, a aba Monitoramento/`/rastreamento` mostra "não configurado".
+`SHAREPOINT_CLIENT_ID/SECRET/TENANT_ID`, `VEICULOS_SHARE_URL`, `ABASTECIMENTO_API_URL`, `ABASTECIMENTO_API_KEY`, `RAST_SUPABASE_URL` (opcional), `RAST_SUPABASE_SERVICE_KEY`, `FROTA_SESSION_SECRET` (ou `RAST_SESSION_SECRET`; o prefixo RAST_ é histórico, a Central usa essas variáveis). Opcionais das OS: `FROTA_GESTORES` (quem abre e movimenta OS; vazio = todos), `FROTA_APROVADORES`, `FROTA_LIMITE_APROVACAO` (R$) e `FROTA_APROVADORES_PRESIDENCIA` (acima do limite só eles aprovam), `FROTA_EMAIL_FINANCEIRO` (grupo do financeiro, recebe o pedido de pagamento). Plano: `FROTA_EMAIL_PLANO` (quem recebe o alerta diário), `FROTA_CRON_TOKEN` (mesmo valor no segredo do GitHub Actions), `FROTA_URL_PUBLICA` (opcional, link dos e-mails). Locação: `CUSTOSFIXOS_DB_URL` (conexão do usuário `frota_leitura` no pooler do Custos Fixos; sem ela usa a planilha). Opcionais da aba Peças e serviços da rua: `FROTA_CONFERENTES` (e-mails que conferem; vazio = qualquer pessoa logada), `FROTA_EMAIL_REMETENTE` e `FROTA_EMAIL_AVISO` (aviso por e-mail a cada compra; o app do Azure precisa de Mail.Send).
 
 ## Cuidados
 

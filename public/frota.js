@@ -414,7 +414,6 @@ const TITULOS_ABA = {
   abastecimento:'Abastecimento',
   medicao:      'Medição do posto',
   manutencao:   'Manutenção',
-  monitoramento: 'Monitoramento',
   compras:      'Manutenção',
 };
 
@@ -448,7 +447,6 @@ function renderizarAba(nome) {
   else if (nome === 'abastecimento') { renderAbastecimento(); return; }
   else if (nome === 'medicao') { renderMedicao(); return; }
   else if (nome === 'manutencao') { renderManutencaoAbas(); return; }
-  else if (nome === 'monitoramento') { renderMonitoramento(); return; }
   else if (nome === 'compras') { renderManutencaoAbas('compras'); return; }
 }
 
@@ -1911,21 +1909,6 @@ function parsearCsvManut(text) {
     });
   }
   return rows;
-}
-
-// ------------------------------------------------------------------ //
-// ABA: Monitoramento (rastreamento embutido — mesma sessão da Central da
-// Frota, sem pedir login de novo: ver server/lib/rastreamento.js)
-// ------------------------------------------------------------------ //
-
-function renderMonitoramento() {
-  const el = document.getElementById('conteudo');
-  el.innerHTML = `
-    <iframe
-      src="/rastreamento?embed=1"
-      class="monitoramento-iframe"
-      title="Monitoramento — viagens fora do horário e motor ligado parado"
-    ></iframe>`;
 }
 
 // ------------------------------------------------------------------ //
