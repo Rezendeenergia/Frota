@@ -1,6 +1,6 @@
 # Central da Frota — Rezende Energia
 
-Sistema da frota em `/frota` (login Microsoft corporativo): Indicadores, Locação, Abastecimento, Medição do posto, Manutenção (painel, ordens de serviço, compras da rua e plano de manutenção) e Monitoramento (rastreamento, também em `/rastreamento`).
+Sistema da frota em `/frota` (login Microsoft corporativo): Indicadores, Locação, Abastecimento, Medição do posto, Manutenção (painel, ordens de serviço, compras da rua e plano de manutenção).
 
 Um serviço Node/Express no Render. O endereço raiz (`/`) leva para `/frota`. O antigo painel de TV (`/` com `/api/painel`) foi retirado.
 
@@ -8,18 +8,16 @@ Um serviço Node/Express no Render. O endereço raiz (`/`) leva para `/frota`. O
 
 ```
 server/
-├── index.js                     # Express: rotas da Central, do rastreamento e arquivos de public/
+├── index.js                     # Express: rotas da Central e arquivos de public/
 └── lib/
     ├── frota.js                 # Login e rotas /api/frota (dados, manutenção, medição…)
     ├── frotaService.js          # Indicadores e Locação (planilha de veículos ou Custos Fixos)
     ├── abastecimentoService.js  # Consome GET /api/painel-tv do sistema de abastecimento (X-API-Key)
     ├── sharepoint.js            # Microsoft Graph (planilhas do SharePoint, e-mail)
     ├── locacaoCustosFixos.js    # Contratos de locação vindos do Custos Fixos
-    ├── comprasRua.js, manutencaoOs.js, planoManutencao.js, medicao.js, frotaComum.js
-    └── rastreamento.js          # API do rastreamento
+    └── comprasRua.js, manutencaoOs.js, planoManutencao.js, medicao.js, frotaComum.js
 public/
-├── frota.html, frota-login.html, frota.js, compras-rua.js, manutencao-os.js, plano-manutencao.js, medicao.js
-└── rastreamento.html, rastreamento.js, fora-horario-core.js, ociosidade-core.js, xlsx-mini.js
+└── frota.html, frota-login.html, frota.js, compras-rua.js, manutencao-os.js, plano-manutencao.js, medicao.js
 ```
 
 ## Variáveis de ambiente básicas
@@ -44,34 +42,11 @@ npm start
 
 No plano **free** o serviço "dorme" após um tempo sem acessos, e o primeiro acesso depois disso demora alguns segundos.
 
-## Monitoramento / Rastreamento da frota (`/rastreamento`)
+## Rastreamento (retirado)
 
-Embutida como a aba **Monitoramento** dentro da Central da Frota (`/frota`, num `<iframe src="/rastreamento?embed=1">`), e também acessível direto em `/rastreamento`. Analisa as planilhas exportadas do rastreador, com histórico:
+A página `/rastreamento` (aba Monitoramento: importação das planilhas do rastreador, viagens fora do horário, motor ligado parado, custos e usuários) foi retirada a pedido do dono (dez/2026). `/rastreamento` agora leva para `/frota`. As tabelas `rast_*` e `cust_*`, as funções `rast_importar`/`rast_precos` e o bucket `rast-evidencias` no Abast **não foram apagadas** pelo código; só o dono decide se e quando apagar.
 
-- **Fora de horário** — viagens fora do expediente (seg–sex 08h–19h; sábado 08h–12h; domingo e feriado o dia todo; viagem que encosta no horário proibido conta inteira; ignora viagens de até 1 km). Feriados municipais/pontos facultativos são cadastrados na própria tela.
-- **Motor ligado parado** — trechos com mais de 5 min de motor ligado parado; litros = horas × L/h (parâmetro editável na tela) e R$ = litros × preço médio pago no período (tabela `fuel_records` do sistema de abastecimento).
-- **Importações** — cada planilha importada fica registrada (quem, quando, novas × já existentes) e o arquivo original é guardado como evidência (bucket privado `rast-evidencias`).
-- **Usuários** — tela de administração de quem tem acesso (papel `admin`/`operador`, ativo/desativado) dentro do `rast_usuarios`; não é mais um login/senha à parte.
-
-Sem duplicidade: o mesmo arquivo é recusado (hash SHA-256) e cada viagem/trecho é identificado por `veículo + início + fim`, então planilhas com períodos sobrepostos só acrescentam o que é novo. Todas as viagens/trechos são guardados (não só os alertas): mudar uma regra vale também para o histórico.
-
-### Login único com a Central da Frota
-
-Não existe mais login nem página de login próprios do Rastreamento. Ele usa a **mesma sessão** da Central da Frota: o cookie `frota_sess` (criado em `/frota/login`, via Microsoft, pelo `server/lib/frota.js`) é lido também pelo `server/lib/rastreamento.js` — por isso `FROTA_SESSION_SECRET`/`RAST_SESSION_SECRET` precisam ser o **mesmo valor** nas duas rotas. No 1º acesso de cada pessoa, ela é criada automaticamente em `rast_usuarios` como `operador` e `ativo`; só quem já é `admin` nessa tabela (ajustado na própria tela de **Usuários**) vê essa aba.
-
-### Banco (Supabase, projeto Abast)
-
-Tabelas `rast_usuarios`, `rast_importacoes`, `rast_viagens`, `rast_ociosidade`, `rast_config` e funções `rast_importar`, `rast_precos`. RLS ligado **sem políticas** — só o servidor do Frota (chave de serviço) acessa. O navegador nunca recebe chave do Supabase.
-
-### Variáveis de ambiente no Render
-
-| Variável | Valor |
-|---|---|
-| `RAST_SUPABASE_SERVICE_KEY` | Supabase → projeto **Abast** → Project Settings → API Keys → chave **secret** (`sb_secret_…`) ou a legada **service_role** |
-| `FROTA_SESSION_SECRET` (ou `RAST_SESSION_SECRET`) | texto aleatório longo (ex.: `openssl rand -hex 32`) — tem que ser o **mesmo** usado pela Central da Frota, é a mesma sessão |
-| `RAST_SUPABASE_URL` | opcional — padrão é o projeto Abast |
-
-Sem essas variáveis, a Central da Frota continua funcionando normalmente; só a aba Monitoramento/`/rastreamento` mostra "não configurado".
+As variáveis `RAST_SUPABASE_SERVICE_KEY`, `RAST_SUPABASE_URL` (opcional) e `FROTA_SESSION_SECRET`/`RAST_SESSION_SECRET` continuam **obrigatórias**: a Central da Frota usa as mesmas para o banco Abast e para a sessão.
 
 ## Indicadores — Gestão da manutenção (aba "Indicadores" em `/frota`)
 

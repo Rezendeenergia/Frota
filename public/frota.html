@@ -387,13 +387,6 @@
     thead th[data-col] { cursor: pointer; user-select: none; }
     thead th[data-col]:hover { color: var(--texto); }
 
-    /* ── Monitoramento (rastreamento embutido) ── */
-    .monitoramento-iframe {
-      width: 100%; height: calc(100vh - 108px); min-height: 560px;
-      border: 1px solid var(--linha); border-radius: var(--raio);
-      box-shadow: var(--sombra); background: var(--sup);
-    }
-
     /* ═══════════════════════════════════════════════════
        RESPONSIVO — MOBILE
     ═══════════════════════════════════════════════════ */
@@ -408,7 +401,6 @@
       .btn-menu { display: flex; }
       .topbar { padding: 0 16px; }
       .pagina { padding: 16px; }
-      .monitoramento-iframe { height: calc(100vh - 92px); }
       .indicadores-grid { grid-template-columns: repeat(2, 1fr); }
       .abast-grid { grid-template-columns: 1fr 1fr; }
       .grupo-nome { width: 100px; font-size: .82rem; }
@@ -485,15 +477,6 @@
           <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
         </svg>
         Manutenção
-      </button>
-
-      <button class="nav-item" data-aba="monitoramento">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/>
-          <line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/>
-          <line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/>
-        </svg>
-        Monitoramento
       </button>
     </nav>
 
