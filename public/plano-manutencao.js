@@ -50,6 +50,8 @@ function _plEstilo() {
     .pl-calnav b { font-family: var(--f-titulo); font-size: 1rem; min-width: 150px; text-align: center; text-transform: capitalize; }
     .pl-atras { background: var(--alerta-fundo); color: var(--alerta); border-radius: var(--raio-p); padding: .6rem .8rem; font-size: .84rem; margin-bottom: .8rem; }
     .pl-gat { white-space: nowrap; }
+    .pl-dica { background: var(--sup-2, var(--fundo)); border: 1px solid var(--laranja); border-radius: var(--raio-p); padding: .6rem .8rem; font-size: .86rem; margin-bottom: .8rem; line-height: 1.5; }
+    .pl-dica .cr-btn { margin-left: .4rem; }
     .pl-placas { max-height: 220px; overflow: auto; border: 1px solid var(--linha-forte); border-radius: var(--raio-p); padding: .4rem .6rem; background: var(--fundo);
       display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .15rem .6rem; }
     .pl-placas label { display: flex; gap: .35rem; align-items: center; font-size: .84rem; font-weight: 500; color: var(--texto); }
@@ -330,6 +332,9 @@ function _plForm(item = null) {
     <div class="os-topo"><button class="cr-btn peq" id="plVoltar">← Plano</button>
       <h3>${item ? `Editar: ${esc(item.placa)} · ${esc(item.servico)}` : 'Novo item do plano'}</h3></div>
     <form class="cr-form" id="plForm" novalidate style="max-width:820px">
+      ${item ? '' : `<div class="pl-dica">Para cadastrar o <b>kit completo do fabricante</b> (ex.: PC CAT 320), use <b>Modelos por tipo → Aplicar a veículos</b>:
+        você informa o horímetro e o sistema cria todos os serviços de uma vez. Este formulário é para um serviço avulso.
+        <button type="button" class="cr-btn peq" id="plIrModelos">Ir para Modelos por tipo</button></div>`}
       <p class="cr-intro">Informe pelo menos um intervalo. Vence o que chegar primeiro (KM, horas ou dias).
         A última execução é a base do cálculo; depois, cada OS preventiva concluída atualiza sozinha.</p>
       <div class="cr-grade">
@@ -368,6 +373,7 @@ function _plForm(item = null) {
     </form>`;
 
   document.getElementById('plVoltar').addEventListener('click', () => _plDesenhar());
+  document.getElementById('plIrModelos')?.addEventListener('click', () => { _pl.vista = 'modelos'; _plDesenhar(); });
   const caixas = () => [...document.querySelectorAll('#plPlacas input')];
   const atualizaQtd = () => { const q = document.getElementById('plQtd'); if (q) q.textContent = `${caixas().filter((c) => c.checked).length} marcado(s)`; };
   document.getElementById('plPlacas')?.addEventListener('change', atualizaQtd);
@@ -463,7 +469,7 @@ async function _plVeiculos(recarregar = false) {
       A <b>média por dia</b> informada aqui vale mais que a calculada pelo abastecimento.</p>
     <label class="cr-ajuda" style="display:flex;gap:.4rem;align-items:center;margin-bottom:.5rem"><input type="checkbox" id="plSoPlano" ${_pl.soPlano ? 'checked' : ''} style="width:auto;min-height:0"> Só veículos que já têm plano</label>
     ${lista.length ? `<div class="tabela-wrap"><table class="cr-tabela">
-      <thead><tr><th>Veículo</th><th>Horímetro atual</th><th>Horas por dia</th><th>KM atual</th><th>KM por dia</th><th>Itens no plano</th><th></th></tr></thead>
+      <thead><tr><th>Veículo</th><th>Horímetro atual</th><th>Horas por dia</th><th>KM atual</th><th>KM por dia</th><th>Próxima revisão (kit)</th><th></th></tr></thead>
       <tbody>${lista.map((v) => {
         const u = v.uso || {};
         return `<tr>
@@ -472,13 +478,40 @@ async function _plVeiculos(recarregar = false) {
           <td>${media(u.horasDiaInformado, u.horasDiaCalc, 'h')}</td>
           <td>${u.kmFonte === 'cadastro' ? `<span class="sub">${_plNum(u.km)} (cadastro)</span>` : leitura(u.km, u.kmData, u.kmFonte, 'km')}</td>
           <td>${media(u.kmDiaInformado, u.kmDiaCalc, 'km')}</td>
-          <td>${v.itens || '—'}</td>
+          <td>${_plProxRevisaoHtml(v.placa, v.itens)}</td>
           <td><button class="cr-btn peq" data-uso="${esc(v.placa)}">Atualizar</button></td>
         </tr><tr class="plUsoForm" data-form="${esc(v.placa)}" hidden><td colspan="7"></td></tr>`;
       }).join('')}</tbody></table></div>`
     : `<div class="cr-vazio">${_pl.soPlano ? 'Nenhum veículo com plano ainda. Desmarque a opção acima para ver todos, ou aplique um modelo na aba “Modelos por tipo”.' : 'Nenhum veículo encontrado.'}</div>`}`;
   document.getElementById('plSoPlano').addEventListener('change', (e) => { _pl.soPlano = e.target.checked; _plVeiculos(); });
   el.querySelectorAll('[data-uso]').forEach((bt) => bt.addEventListener('click', () => _plUsoForm(bt.dataset.uso)));
+  el.querySelectorAll('[data-kit]').forEach((bt) => bt.addEventListener('click', () => {
+    const [dia] = bt.dataset.kit.split('|');
+    _pl.diaAberto = bt.dataset.kit; _pl.mes = dia.slice(0, 7); _pl.vista = 'calendario';
+    _plDesenhar();
+  }));
+}
+
+/** Próxima revisão do veículo: o conjunto de serviços previstos para a data mais próxima. */
+function _plProxRevisao(placa) {
+  const hoje = _pl.dados?.hoje;
+  const itens = (_pl.dados?.itens || []).filter((i) => i.placa === placa && i.previsto);
+  if (!itens.length) return null;
+  const dia = (i) => (i.previsto < hoje ? hoje : i.previsto);
+  const primeiro = itens.map(dia).sort()[0];
+  const kit = itens.filter((i) => dia(i) === primeiro);
+  const gat = kit[0].gatilhos.find((g) => !g.semBase && g.tipo !== 'dias' && g.previsto) || {};
+  return { dia: primeiro, kit, marco: gat.tipo === 'horas' ? `${Number(gat.proximo).toLocaleString('pt-BR')} h` : gat.tipo === 'km' ? `${Number(gat.proximo).toLocaleString('pt-BR')} km` : '' };
+}
+
+function _plProxRevisaoHtml(placa, qtdItens) {
+  if (!qtdItens) return '<span class="sub">sem plano</span>';
+  const r = _plProxRevisao(placa);
+  if (!r) return `<span class="sub">${qtdItens} serviço(s) no plano; sem data (informe o horímetro/KM e a média por dia)</span>`;
+  const venc = r.kit.some((i) => i.situacao === 'vencido');
+  return `<b style="${venc ? 'color:var(--alerta)' : ''}">${_crBr(r.dia)}</b>${r.marco ? ` · ${esc(r.marco)}` : ''}
+    <div class="sub">${r.kit.length} serviço(s)${venc ? ' · vencida' : ''}</div>
+    <button class="cr-btn peq" data-kit="${esc(`${r.dia}|${placa}`)}" title="${esc(r.kit.map((i) => i.servico).join('\n'))}">Ver o kit</button>`;
 }
 
 function _plUsoForm(placa) {
