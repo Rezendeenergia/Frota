@@ -60,44 +60,77 @@ const diasEntre = (de, ate) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date
 // ---------------- Uso atual de cada veículo ----------------
 
 /**
- * KM e horímetro atuais por placa (último abastecimento) e média por dia nos
- * últimos 60 dias. Fallback do KM: cadastro do veículo (vehicles.km).
+ * KM e horímetro atuais por placa e média de uso por dia.
+ *
+ * Fontes: abastecimento (`requests`), leituras informadas na tela
+ * (`frota_leituras`) e, para o KM, o cadastro do veículo (vehicles.km).
+ * Valor atual: a leitura da tela mais recente vale como correção; depois dela,
+ * o maior valor informado (evita digitação errada para baixo).
+ * Média por dia: a informada para o veículo (`frota_veiculo_uso`) vale mais que
+ * a calculada pelos últimos 60 dias.
  */
-export function calcularUso(requests, veiculos, hoje = hojeSantarem()) {
+export function calcularUso(requests, veiculos, hoje = hojeSantarem(), leituras = [], medias = []) {
   const uso = {};
   const inicio = somarDias(hoje, -60);
+  const novo = () => ({ km: null, kmData: null, kmFonte: null, horimetro: null, horimetroData: null, horimetroFonte: null,
+    kmDia: null, horasDia: null, kmDiaCalc: null, horasDiaCalc: null, kmDiaInformado: null, horasDiaInformado: null, _km: [], _h: [] });
   for (const v of veiculos || []) {
     const p = placaLimpa(v.plate);
-    if (p) uso[p] = { km: Number.isFinite(Number(v.km)) && v.km !== null ? Number(v.km) : null, kmData: null, horimetro: null, kmDia: null, horasDia: null, _km: [], _h: [] };
+    if (!p) continue;
+    uso[p] = novo();
+    if (Number.isFinite(Number(v.km)) && v.km !== null) { uso[p].km = Number(v.km); uso[p].kmFonte = 'cadastro'; }
   }
+  const ponto = (p, dia, km, h, manual) => {
+    uso[p] ||= novo();
+    if (km !== null && Number.isFinite(km) && km >= 0 && km < 5_000_000 && (manual || km > 0)) uso[p]._km.push([dia, km, manual]);
+    if (h !== null && Number.isFinite(h) && h >= 0 && (manual || h > 0)) uso[p]._h.push([dia, h, manual]);
+  };
   for (const r of requests || []) {
     const p = placaLimpa(r.plate);
-    if (!p) continue;
     const dia = String(r.created_at || r.date || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) continue;
-    uso[p] ||= { km: null, kmData: null, horimetro: null, kmDia: null, horasDia: null, _km: [], _h: [] };
-    const km = Number(r.km);
-    if (Number.isFinite(km) && km > 0 && km < 5_000_000) uso[p]._km.push([dia, km]);
-    const h = numero(r.horimetre);
-    if (h !== null && !Number.isNaN(h) && h > 0) uso[p]._h.push([dia, h]);
+    if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) continue;
+    ponto(p, dia, Number(r.km), numero(r.horimetre), false);
   }
+  for (const l of leituras || []) {
+    const p = placaLimpa(l.placa);
+    const dia = String(l.data || '').slice(0, 10);
+    if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) continue;
+    ponto(p, dia, l.km === null || l.km === undefined ? null : Number(l.km), l.horimetro === null || l.horimetro === undefined ? null : Number(l.horimetro), true);
+  }
+  // Valor atual + pontos válidos (descarta, antes da última leitura da tela, os maiores que ela).
+  const atual = (pts) => {
+    if (!pts.length) return null;
+    const ord = [...pts].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[2] - b[2]));
+    const manuais = ord.filter((x) => x[2]);
+    const ultM = manuais[manuais.length - 1];
+    if (!ultM) {
+      const max = Math.max(...ord.map((x) => x[1]));
+      return { valor: max, data: ord[ord.length - 1][0], fonte: 'abastecimento', pts: ord };
+    }
+    const depois = ord.filter((x) => x[0] > ultM[0] && x[1] >= ultM[1]);
+    const validos = ord.filter((x) => x[0] > ultM[0] ? x[1] >= ultM[1] : x[1] <= ultM[1]);
+    if (!depois.length) return { valor: ultM[1], data: ultM[0], fonte: 'leitura', pts: validos };
+    const max = Math.max(...depois.map((x) => x[1]));
+    return { valor: max, data: depois[depois.length - 1][0], fonte: 'abastecimento', pts: validos };
+  };
   const ritmo = (pts) => {
-    const rec = pts.filter(([d]) => d >= inicio).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const rec = pts.filter(([d]) => d >= inicio);
     if (rec.length < 2) return null;
     const [d0, v0] = rec[0]; const [d1, v1] = rec[rec.length - 1];
     const dias = diasEntre(d0, d1);
-    return dias >= 7 && v1 > v0 ? (v1 - v0) / dias : null;
+    return dias >= 7 && v1 > v0 ? Math.round(((v1 - v0) / dias) * 10) / 10 : null;
   };
-  for (const u of Object.values(uso)) {
-    if (u._km.length) {
-      // o maior KM informado (evita digitação errada para baixo); data do último
-      const ult = u._km.reduce((a, b) => (b[0] >= a[0] ? b : a));
-      u.km = Math.max(...u._km.map((x) => x[1]));
-      u.kmData = ult[0];
-    }
-    if (u._h.length) u.horimetro = Math.max(...u._h.map((x) => x[1]));
-    u.kmDia = ritmo(u._km);
-    u.horasDia = ritmo(u._h);
+  const porPlaca = Object.fromEntries((medias || []).map((m) => [placaLimpa(m.placa), m]));
+  for (const [p, u] of Object.entries(uso)) {
+    const k = atual(u._km);
+    if (k) { u.km = k.valor; u.kmData = k.data; u.kmFonte = k.fonte; u.kmDiaCalc = ritmo(k.pts); }
+    const h = atual(u._h);
+    if (h) { u.horimetro = h.valor; u.horimetroData = h.data; u.horimetroFonte = h.fonte; u.horasDiaCalc = ritmo(h.pts); }
+    const m = porPlaca[p];
+    u.kmDiaInformado = m?.km_dia != null ? Number(m.km_dia) : null;
+    u.horasDiaInformado = m?.horas_dia != null ? Number(m.horas_dia) : null;
+    u.kmDia = u.kmDiaInformado ?? u.kmDiaCalc;
+    u.horasDia = u.horasDiaInformado ?? u.horasDiaCalc;
     delete u._km; delete u._h;
   }
   return uso;
@@ -111,6 +144,25 @@ export function calcularUso(requests, veiculos, hoje = hojeSantarem()) {
  *   sem_base — falta a última execução (ou o KM/horímetro atual) para calcular
  * `previsto` = data prevista do vencimento mais próximo (KM/horas viram data pela média de uso).
  */
+/**
+ * Quanto falta (KM ou horas) e a data prevista. Com média por dia, o valor
+ * lido é projetado até hoje (a máquina continuou trabalhando desde a leitura)
+ * e a data prevista conta a partir do dia da leitura.
+ */
+export function projetar(prox, valor, dataLeitura, porDia, hoje = hojeSantarem(), casas = 0) {
+  const arred = (n) => Math.round(n * 10 ** casas) / 10 ** casas;
+  const base = dataLeitura && dataLeitura <= hoje ? dataLeitura : hoje;
+  const faltaLida = arred(prox - valor);
+  if (!porDia) return { falta: faltaLida, faltaLida, estimado: false, previsto: null };
+  const andou = porDia * diasEntre(base, hoje);
+  return {
+    falta: arred(prox - valor - andou),
+    faltaLida,
+    estimado: andou > 0,
+    previsto: somarDias(base, Math.max(faltaLida, 0) / porDia),
+  };
+}
+
 export function situacaoItem(item, u = {}, hoje = hojeSantarem()) {
   const gat = [];
   if (item.intervalo_dias) {
@@ -123,17 +175,13 @@ export function situacaoItem(item, u = {}, hoje = hojeSantarem()) {
   if (item.intervalo_km) {
     if (item.ultimo_km !== null && item.ultimo_km !== undefined && u.km !== null && u.km !== undefined) {
       const prox = Number(item.ultimo_km) + Number(item.intervalo_km);
-      const falta = prox - u.km;
-      const previsto = u.kmDia ? somarDias(hoje, Math.max(falta, 0) / u.kmDia) : null;
-      gat.push({ tipo: 'km', proximo: prox, falta, aviso: item.aviso_km ?? 1000, previsto, texto: `${prox.toLocaleString('pt-BR')} km` });
+      gat.push({ tipo: 'km', proximo: prox, ...projetar(prox, u.km, u.kmData, u.kmDia, hoje, 0), aviso: item.aviso_km ?? 1000, texto: `${prox.toLocaleString('pt-BR')} km` });
     } else gat.push({ tipo: 'km', semBase: true, falta: item.ultimo_km == null ? 'ultima' : 'atual' });
   }
   if (item.intervalo_horas) {
     if (item.ultimo_horimetro !== null && item.ultimo_horimetro !== undefined && u.horimetro !== null && u.horimetro !== undefined) {
       const prox = Number(item.ultimo_horimetro) + Number(item.intervalo_horas);
-      const falta = Math.round((prox - u.horimetro) * 10) / 10;
-      const previsto = u.horasDia ? somarDias(hoje, Math.max(falta, 0) / u.horasDia) : null;
-      gat.push({ tipo: 'horas', proximo: prox, falta, aviso: Number(item.aviso_horas ?? 50), previsto, texto: `${prox.toLocaleString('pt-BR')} h` });
+      gat.push({ tipo: 'horas', proximo: prox, ...projetar(prox, u.horimetro, u.horimetroData, u.horasDia, hoje, 1), aviso: Number(item.aviso_horas ?? 50), texto: `${prox.toLocaleString('pt-BR')} h` });
     } else gat.push({ tipo: 'horas', semBase: true, falta: item.ultimo_horimetro == null ? 'ultima' : 'atual' });
   }
   const calc = gat.filter((g) => !g.semBase);
@@ -145,18 +193,28 @@ export function situacaoItem(item, u = {}, hoje = hojeSantarem()) {
   return { situacao, gatilhos: gat, previsto: datas[0] || null };
 }
 
+/** Veículos + uso atual (abastecimento, leituras da tela e médias informadas). */
+export async function carregarUso(hoje = hojeSantarem()) {
+  const opcional = (p) => p.catch((e) => { console.warn('[plano] tabela do SQL 008 indisponível:', e?.message || e); return []; });
+  const [veiculos, requests, leituras, medias] = await Promise.all([
+    sb('/rest/v1/vehicles?select=plate,model,brand,sector,km,status,type&limit=2000'),
+    sbTodos(`/rest/v1/requests?select=plate,km,horimetre,created_at,date&created_at=gte.${somarDias(hoje, -400)}&order=created_at.asc,id.asc`),
+    opcional(sbTodos(`/rest/v1/frota_leituras?select=placa,data,km,horimetro&data=gte.${somarDias(hoje, -400)}&order=data.asc,id.asc`)),
+    opcional(sb('/rest/v1/frota_veiculo_uso?select=placa,horas_dia,km_dia&limit=5000')),
+  ]);
+  return { veiculos, uso: calcularUso(requests, veiculos, hoje, leituras, medias) };
+}
+
 export async function carregarPlano({ placa = '', incluirInativos = false } = {}) {
   const hoje = hojeSantarem();
   const filtros = [];
   if (placa) filtros.push(`placa=eq.${q(placa)}`);
   if (!incluirInativos) filtros.push('ativo=is.true');
-  const [itens, veiculos, requests] = await Promise.all([
+  const [itens, { veiculos, uso }] = await Promise.all([
     sbTodos(`/rest/v1/frota_plano_itens?select=*${filtros.length ? '&' + filtros.join('&') : ''}&order=placa.asc,id.asc`),
-    sb('/rest/v1/vehicles?select=plate,model,brand,sector,km,status&limit=2000'),
-    sbTodos(`/rest/v1/requests?select=plate,km,horimetre,created_at,date&created_at=gte.${somarDias(hoje, -400)}&order=created_at.asc,id.asc`),
+    carregarUso(hoje),
   ]);
-  const uso = calcularUso(requests, veiculos, hoje);
-  const info = Object.fromEntries((veiculos || []).map((v) => [placaLimpa(v.plate), { modelo: [v.brand, v.model].filter(Boolean).join(' '), setor: v.sector || '' }]));
+  const info = Object.fromEntries((veiculos || []).map((v) => [placaLimpa(v.plate), { modelo: [v.brand, v.model].filter(Boolean).join(' '), setor: v.sector || '', tipo: v.type || '' }]));
   return {
     hoje,
     itens: itens.map((it) => ({ ...it, ...situacaoItem(it, uso[it.placa] || {}, hoje), veiculo: info[it.placa] || null, uso: uso[it.placa] || null })),
@@ -316,9 +374,12 @@ export function registrarPlano(r, autenticar) {
         body: { ultima_data: data, ultimo_km: km === null ? null : Math.round(km), ultimo_horimetro: h, atualizado_em: new Date().toISOString() },
       })) || [];
       if (!it) throw erroUso('Item não encontrado.', 404);
+      await desativarUnicos([id]);
       res.json({ ok: true });
     } catch (err) { falha(res, err, 'registrar a execução'); }
   });
+
+  registrarModelosELeituras(r, autenticar, gestor, json);
 
   r.post('/plano/:id/ativo', autenticar, gestor, json, async (req, res) => {
     try {
@@ -355,5 +416,309 @@ export function registrarPlano(r, autenticar) {
       ]);
       res.status(201).json({ os });
     } catch (err) { falha(res, err, 'gerar a OS'); }
+  });
+}
+
+
+// ---------------- Modelos por tipo, leituras e médias ----------------
+
+const TIPOS_ITEM = ['preventiva', 'diaria', 'condicao'];
+const MEDIDAS = ['horas', 'km', 'dias'];
+
+/** Itens "só uma vez" saem do plano depois de feitos (antes do SQL 008 não faz nada). */
+async function desativarUnicos(ids) {
+  if (!ids.length) return;
+  await sb(`/rest/v1/frota_plano_itens?id=in.(${ids.join(',')})&unico=is.true`, { method: 'PATCH', body: { ativo: false } })
+    .catch((e) => console.warn('[plano] itens únicos não desativados:', e?.message || e));
+}
+
+function listaIds(v, max = 500) {
+  const ids = [...new Set([].concat(v || []).map(Number))];
+  if (!ids.length || ids.length > max || ids.some((n) => !Number.isInteger(n) || n <= 0)) throw erroUso('Escolha os serviços.');
+  return ids;
+}
+
+/** Aviso padrão: 10% do intervalo, entre um mínimo e o padrão antigo. */
+export function avisoPadrao(intervalo, minimo, maximo) {
+  if (!intervalo) return maximo;
+  return Math.max(minimo, Math.min(maximo, Math.round(intervalo * 0.1)));
+}
+
+/**
+ * Base de um item novo criado a partir do modelo.
+ *   em_dia — considera que as revisões anteriores foram feitas no prazo
+ *            (última = último múltiplo do intervalo até o valor atual; dias = hoje)
+ *   vazio  — sem base (só os itens "só uma vez" partem do zero)
+ * Retorna null quando o item "só uma vez" já passou (não cria).
+ */
+export function baseDoItem(mi, { horimetro = null, km = null, hoje = hojeSantarem(), base = 'em_dia' } = {}) {
+  const b = { ultima_data: null, ultimo_km: null, ultimo_horimetro: null };
+  if (mi.unico) {
+    if (mi.intervalo_horas && horimetro !== null && horimetro >= Number(mi.intervalo_horas)) return null;
+    if (mi.intervalo_km && km !== null && km >= Number(mi.intervalo_km)) return null;
+    if (mi.intervalo_horas) b.ultimo_horimetro = 0;
+    if (mi.intervalo_km) b.ultimo_km = 0;
+    if (mi.intervalo_dias) b.ultima_data = hoje;
+    return b;
+  }
+  if (base !== 'em_dia') return b;
+  if (mi.intervalo_horas && horimetro !== null) b.ultimo_horimetro = Math.floor(horimetro / Number(mi.intervalo_horas)) * Number(mi.intervalo_horas);
+  if (mi.intervalo_km && km !== null) b.ultimo_km = Math.floor(km / Number(mi.intervalo_km)) * Number(mi.intervalo_km);
+  if (mi.intervalo_dias) b.ultima_data = hoje;
+  return b;
+}
+
+function validarModelo(c) {
+  const erros = [];
+  const nome = texto(c.nome, 120);
+  if (!nome) erros.push('Dê um nome ao modelo.');
+  const medida = MEDIDAS.includes(c.medida) ? c.medida : 'horas';
+  const itens = [];
+  const lista = Array.isArray(c.itens) ? c.itens : [];
+  if (lista.length > 300) erros.push('No máximo 300 serviços por modelo.');
+  lista.forEach((x, k) => {
+    const servico = texto(x.servico, 150);
+    if (!servico) return; // linha em branco
+    const tipo = TIPOS_ITEM.includes(x.tipo) ? x.tipo : 'preventiva';
+    const n = (v, rot, max, dec) => {
+      const v2 = numero(v);
+      if (v2 === null) return null;
+      if (Number.isNaN(v2) || v2 <= 0 || v2 > max) { erros.push(`${servico}: ${rot} inválido.`); return null; }
+      return dec ? Math.round(v2 * 10) / 10 : Math.round(v2);
+    };
+    const it = {
+      servico, grupo: texto(x.grupo, 80) || null, tipo,
+      intervalo_km: n(x.intervalo_km, 'KM', 1_000_000), intervalo_horas: n(x.intervalo_horas, 'horas', 100_000, true),
+      intervalo_dias: n(x.intervalo_dias, 'dias', 3650), unico: !!x.unico, ordem: (k + 1) * 10,
+    };
+    if (tipo === 'preventiva' && !it.intervalo_km && !it.intervalo_horas && !it.intervalo_dias)
+      erros.push(`${servico}: informe o intervalo (KM, horas ou dias).`);
+    if (Number.isInteger(Number(x.id)) && Number(x.id) > 0) it.id = Number(x.id);
+    itens.push(it);
+  });
+  if (!itens.length) erros.push('Inclua pelo menos um serviço.');
+  return { erros, dados: { nome, tipo_veiculo: texto(c.tipo_veiculo, 60) || null, medida, obs: texto(c.obs, 500) || null }, itens };
+}
+
+function registrarModelosELeituras(r, autenticar, gestor, json) {
+  // Veículos com KM/horímetro atual, média por dia e quantos itens têm no plano.
+  r.get('/plano/uso', autenticar, async (req, res) => {
+    try {
+      const hoje = hojeSantarem();
+      const [{ veiculos, uso }, itens] = await Promise.all([
+        carregarUso(hoje),
+        sbTodos('/rest/v1/frota_plano_itens?select=placa&ativo=is.true'),
+      ]);
+      const qtd = {};
+      for (const i of itens) qtd[i.placa] = (qtd[i.placa] || 0) + 1;
+      const lista = (veiculos || [])
+        .filter((v) => v.plate && String(v.status || '').toLowerCase() !== 'inativo')
+        .map((v) => {
+          const placa = placaLimpa(v.plate);
+          return { placa, modelo: [v.brand, v.model].filter(Boolean).join(' '), tipo: v.type || '', setor: v.sector || '', itens: qtd[placa] || 0, uso: uso[placa] || null };
+        })
+        .sort((a, b) => (b.itens > 0) - (a.itens > 0) || a.placa.localeCompare(b.placa));
+      res.json({ hoje, veiculos: lista, podeGerir: podeGerir(req.usuario.email) });
+    } catch (err) { falha(res, err, 'carregar o uso dos veículos'); }
+  });
+
+  // Atualizar horímetro/KM (qualquer pessoa logada; fica registrado quem informou).
+  r.post('/plano/leitura', autenticar, json, async (req, res) => {
+    try {
+      const c = req.body || {};
+      const placa = placaLimpa(c.placa);
+      if (!placa) throw erroUso('Informe a placa.');
+      const data = dataIso(c.data) || hojeSantarem();
+      if (data > hojeSantarem()) throw erroUso('A data não pode ser no futuro.');
+      const km = numero(c.km); const h = numero(c.horimetro);
+      if (Number.isNaN(km) || (km !== null && (km < 0 || km > 10_000_000))) throw erroUso('KM inválido.');
+      if (Number.isNaN(h) || (h !== null && (h < 0 || h > 1_000_000))) throw erroUso('Horímetro inválido.');
+      if (km === null && h === null) throw erroUso('Informe o horímetro ou o KM.');
+      await sb('/rest/v1/frota_leituras', {
+        method: 'POST',
+        body: { placa, data, km: km === null ? null : Math.round(km), horimetro: h === null ? null : Math.round(h * 10) / 10, por: req.usuario.email },
+      });
+      res.status(201).json({ ok: true });
+    } catch (err) { falha(res, err, 'salvar a leitura'); }
+  });
+
+  // Média de uso por dia informada (vazio = volta a usar a calculada).
+  r.post('/plano/media', autenticar, gestor, json, async (req, res) => {
+    try {
+      const c = req.body || {};
+      const placa = placaLimpa(c.placa);
+      if (!placa) throw erroUso('Informe a placa.');
+      const hd = numero(c.horas_dia); const kd = numero(c.km_dia);
+      if (Number.isNaN(hd) || (hd !== null && (hd <= 0 || hd > 24))) throw erroUso('Horas por dia: use um valor entre 0,1 e 24.');
+      if (Number.isNaN(kd) || (kd !== null && (kd <= 0 || kd > 3000))) throw erroUso('KM por dia inválido.');
+      if (hd === null && kd === null) {
+        await sb(`/rest/v1/frota_veiculo_uso?placa=eq.${q(placa)}`, { method: 'DELETE' });
+      } else {
+        await sb('/rest/v1/frota_veiculo_uso?on_conflict=placa', {
+          method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
+          body: { placa, horas_dia: hd, km_dia: kd, atualizado_por: req.usuario.email, atualizado_em: new Date().toISOString() },
+        });
+      }
+      res.json({ ok: true });
+    } catch (err) { falha(res, err, 'salvar a média'); }
+  });
+
+  r.get('/plano/modelos', autenticar, async (req, res) => {
+    try {
+      const [modelos, itens, aplicados] = await Promise.all([
+        sb('/rest/v1/frota_plano_modelos?select=*&order=nome.asc'),
+        sbTodos('/rest/v1/frota_plano_modelo_itens?select=*&order=modelo_id.asc,ordem.asc,id.asc'),
+        sbTodos('/rest/v1/frota_plano_itens?select=placa,modelo_id&ativo=is.true&modelo_id=not.is.null'),
+      ]);
+      const placas = {};
+      for (const a of aplicados) (placas[a.modelo_id] ||= new Set()).add(a.placa);
+      res.json({
+        modelos: (modelos || []).map((m) => ({ ...m, itens: itens.filter((i) => i.modelo_id === m.id), placas: [...(placas[m.id] || [])].sort() })),
+        podeGerir: podeGerir(req.usuario.email),
+      });
+    } catch (err) {
+      if (/frota_plano_modelos/.test(String(err?.message))) return res.status(503).json({ erro: 'Falta aplicar o SQL 008 no banco para usar os modelos.' });
+      falha(res, err, 'carregar os modelos');
+    }
+  });
+
+  // Criar ou editar um modelo com a lista de serviços.
+  r.post('/plano/modelos', autenticar, gestor, json, async (req, res) => {
+    try {
+      const c = req.body || {};
+      const { erros, dados, itens } = validarModelo(c);
+      if (erros.length) return res.status(400).json({ erro: erros.slice(0, 5).join(' '), erros });
+      const agora = new Date().toISOString();
+      let id = Number(c.id) || null;
+      if (id) {
+        const [m] = (await sb(`/rest/v1/frota_plano_modelos?id=eq.${idValido(id)}&select=id`, {
+          method: 'PATCH', headers: { Prefer: 'return=representation' }, body: { ...dados, atualizado_em: agora },
+        })) || [];
+        if (!m) throw erroUso('Modelo não encontrado.', 404);
+      } else {
+        const [m] = await sb('/rest/v1/frota_plano_modelos?select=id', {
+          method: 'POST', headers: { Prefer: 'return=representation' }, body: { ...dados, criado_por: req.usuario.email },
+        });
+        id = m.id;
+      }
+      const existentes = (await sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=eq.${id}&select=id`)) || [];
+      const manter = new Set(itens.filter((i) => i.id).map((i) => i.id));
+      const sair = existentes.map((e) => e.id).filter((x) => !manter.has(x));
+      if (sair.length) await sb(`/rest/v1/frota_plano_modelo_itens?id=in.(${sair.join(',')})`, { method: 'DELETE' });
+      const ids = new Set(existentes.map((e) => e.id));
+      for (const it of itens.filter((i) => i.id && ids.has(i.id))) {
+        const { id: iid, ...resto } = it;
+        await sb(`/rest/v1/frota_plano_modelo_itens?id=eq.${iid}&modelo_id=eq.${id}`, { method: 'PATCH', body: resto });
+      }
+      const novos = itens.filter((i) => !i.id || !ids.has(i.id)).map(({ id: _x, ...resto }) => ({ ...resto, modelo_id: id }));
+      if (novos.length) await sb('/rest/v1/frota_plano_modelo_itens', { method: 'POST', body: novos });
+      res.json({ ok: true, id });
+    } catch (err) {
+      if (/duplicate key|23505/.test(String(err?.message))) return res.status(400).json({ erro: 'Já existe um modelo com esse nome.' });
+      falha(res, err, 'salvar o modelo');
+    }
+  });
+
+  // Aplica o modelo a veículos: cria os itens preventivos que ainda não existem.
+  r.post('/plano/modelos/:id/aplicar', autenticar, gestor, json, async (req, res) => {
+    try {
+      const id = idValido(req.params.id);
+      const c = req.body || {};
+      const base = c.base === 'vazio' ? 'vazio' : 'em_dia';
+      const hoje = hojeSantarem();
+      const veics = (Array.isArray(c.veiculos) ? c.veiculos : []).map((v) => ({
+        placa: placaLimpa(v.placa), horimetro: numero(v.horimetro), km: numero(v.km),
+      })).filter((v) => v.placa);
+      if (!veics.length) throw erroUso('Escolha pelo menos um veículo.');
+      if (veics.length > 100) throw erroUso('No máximo 100 veículos por vez.');
+      for (const v of veics) {
+        if (Number.isNaN(v.horimetro) || Number.isNaN(v.km)) throw erroUso(`${v.placa}: horímetro ou KM inválido.`);
+      }
+      const [[modelo], mitens] = await Promise.all([
+        sb(`/rest/v1/frota_plano_modelos?id=eq.${id}&select=*`),
+        sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=eq.${id}&tipo=eq.preventiva&select=*&order=ordem.asc`),
+      ]);
+      if (!modelo) throw erroUso('Modelo não encontrado.', 404);
+      if (!mitens?.length) throw erroUso('O modelo não tem serviços preventivos.');
+      const placasQ = veics.map((v) => q(v.placa)).join(',');
+      const ja = await sbTodos(`/rest/v1/frota_plano_itens?placa=in.(${placasQ})&modelo_item_id=not.is.null&ativo=is.true&select=placa,modelo_item_id`);
+      const existe = new Set(ja.map((x) => `${x.placa}|${x.modelo_item_id}`));
+      const agora = new Date().toISOString();
+      const linhas = []; const leituras = [];
+      let pulados = 0;
+      for (const v of veics) {
+        if (v.horimetro !== null || v.km !== null) {
+          leituras.push({ placa: v.placa, data: hoje, horimetro: v.horimetro, km: v.km === null ? null : Math.round(v.km), por: req.usuario.email });
+        }
+        for (const mi of mitens) {
+          if (existe.has(`${v.placa}|${mi.id}`)) { pulados++; continue; }
+          const b = baseDoItem(mi, { horimetro: v.horimetro, km: v.km, hoje, base });
+          if (!b) { pulados++; continue; }
+          linhas.push({
+            placa: v.placa, servico: mi.servico,
+            intervalo_km: mi.intervalo_km, intervalo_horas: mi.intervalo_horas, intervalo_dias: mi.intervalo_dias,
+            aviso_km: avisoPadrao(mi.intervalo_km, 100, 1000),
+            aviso_horas: avisoPadrao(Number(mi.intervalo_horas) || 0, 10, 50),
+            aviso_dias: avisoPadrao(mi.intervalo_dias, 7, 15),
+            ...b, unico: !!mi.unico, modelo_id: id, modelo_item_id: mi.id,
+            obs: mi.grupo || null, criado_por: req.usuario.email, atualizado_em: agora,
+          });
+        }
+      }
+      if (leituras.length) await sb('/rest/v1/frota_leituras', { method: 'POST', body: leituras });
+      for (let k = 0; k < linhas.length; k += 500) await sb('/rest/v1/frota_plano_itens', { method: 'POST', body: linhas.slice(k, k + 500) });
+      res.json({ criados: linhas.length, pulados });
+    } catch (err) { falha(res, err, 'aplicar o modelo'); }
+  });
+
+  // Revisão inteira feita sem OS: registra vários serviços de uma vez.
+  r.post('/plano/executado-lote', autenticar, gestor, json, async (req, res) => {
+    try {
+      const ids = listaIds(req.body?.ids);
+      const data = dataIso(req.body?.data);
+      if (!data) throw erroUso('Informe a data da execução.');
+      if (data > hojeSantarem()) throw erroUso('A data não pode ser no futuro.');
+      const km = numero(req.body?.km); const h = numero(req.body?.horimetro);
+      if (Number.isNaN(km) || (km !== null && (km < 0 || km > 10_000_000))) throw erroUso('KM inválido.');
+      if (Number.isNaN(h) || (h !== null && (h < 0 || h > 1_000_000))) throw erroUso('Horímetro inválido.');
+      const feitos = (await sb(`/rest/v1/frota_plano_itens?id=in.(${ids.join(',')})&select=id`, {
+        method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: { ultima_data: data, ultimo_km: km === null ? null : Math.round(km), ultimo_horimetro: h, atualizado_em: new Date().toISOString() },
+      })) || [];
+      await desativarUnicos(ids);
+      res.json({ ok: true, feitos: feitos.length });
+    } catch (err) { falha(res, err, 'registrar a revisão'); }
+  });
+
+  // Uma OS preventiva para vários serviços do mesmo veículo (a revisão).
+  r.post('/plano/gerar-os-lote', autenticar, gestor, json, async (req, res) => {
+    try {
+      const ids = listaIds(req.body?.ids, 200);
+      const itens = (await sb(`/rest/v1/frota_plano_itens?id=in.(${ids.join(',')})&select=*`)) || [];
+      if (!itens.length) throw erroUso('Serviços não encontrados.', 404);
+      const placas = [...new Set(itens.map((i) => i.placa))];
+      if (placas.length > 1) throw erroUso('Escolha serviços de um veículo só.');
+      const livres = itens.filter((i) => !i.os_aberta_id);
+      if (!livres.length) throw erroUso('Esses serviços já estão numa OS aberta.');
+      const placa = placas[0];
+      const { uso } = await carregarUso();
+      const atual = uso[placa] || {};
+      const [veic] = (await sb(`/rest/v1/vehicles?plate=eq.${q(placa)}&select=sector&limit=1`)) || [];
+      const lista = livres.map((i) => i.servico).join('; ');
+      const [os] = await sb('/rest/v1/frota_os?select=id,numero', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: {
+          placa, tipo: 'preventiva',
+          descricao: texto(`Revisão do plano de manutenção (${livres.length} serviço(s)): ${lista}`, 2000),
+          data_entrada: hojeSantarem(), km: atual.km ?? null, horimetro: atual.horimetro ?? null,
+          centro_custo: veic?.sector || null, criado_por: req.usuario.email, plano_item_id: livres[0].id,
+        },
+      });
+      await Promise.all([
+        sb(`/rest/v1/frota_plano_itens?id=in.(${livres.map((i) => i.id).join(',')})`, { method: 'PATCH', body: { os_aberta_id: os.id } }),
+        sb('/rest/v1/frota_os_historico', { method: 'POST', body: { os_id: os.id, por: req.usuario.email, acao: 'Abriu a OS pelo plano de manutenção', detalhe: `${livres.length} serviço(s)` } }),
+      ]);
+      res.status(201).json({ os });
+    } catch (err) { falha(res, err, 'gerar a OS da revisão'); }
   });
 }
