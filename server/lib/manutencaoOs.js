@@ -412,17 +412,23 @@ export function registrarOs(r, autenticar) {
         obs_conclusao: texto(req.body?.obs, 1000) || null, concluido_por: req.usuario.email,
       });
       await historico(id, req.usuario.email, 'Concluiu a OS', `${dataBr(data)}${kmSaida !== null ? ` · KM ${kmSaida}` : ''}`);
-      // Preventiva do plano: a conclusão vira a "última execução" do item.
-      if (os.plano_item_id) {
-        await sb(`/rest/v1/frota_plano_itens?id=eq.${os.plano_item_id}`, {
-          method: 'PATCH',
-          body: {
-            ultima_data: data, ultimo_km: kmSaida ?? os.km ?? null, ultimo_horimetro: os.horimetro ?? null,
-            os_aberta_id: null, atualizado_em: new Date().toISOString(),
-          },
-        }).then(() => historico(id, req.usuario.email, 'Renovou o plano de manutenção'))
-          .catch((e) => console.warn('[os] plano não renovado:', e?.message || e));
-      }
+      // Preventiva do plano: a conclusão vira a "última execução" de todos os
+      // itens ligados a esta OS (uma OS pode cobrir a revisão inteira).
+      // Item "só uma vez" (ex.: primeiras 50 h) sai do plano depois de feito.
+      const renovar = {
+        ultima_data: data, ultimo_km: kmSaida ?? os.km ?? null, ultimo_horimetro: os.horimetro ?? null,
+        os_aberta_id: null, atualizado_em: new Date().toISOString(),
+      };
+      try {
+        const ligados = (await sb(`/rest/v1/frota_plano_itens?select=id&or=(os_aberta_id.eq.${id}${os.plano_item_id ? `,id.eq.${os.plano_item_id}` : ''})`)) || [];
+        const ids = ligados.map((x) => x.id).join(',');
+        if (ids) {
+          await sb(`/rest/v1/frota_plano_itens?id=in.(${ids})`, { method: 'PATCH', body: renovar });
+          // antes do SQL 008 a coluna "unico" não existe: ignora
+          await sb(`/rest/v1/frota_plano_itens?id=in.(${ids})&unico=is.true`, { method: 'PATCH', body: { ativo: false } }).catch(() => null);
+          await historico(id, req.usuario.email, 'Renovou o plano de manutenção', `${ligados.length} serviço(s)`);
+        }
+      } catch (e) { console.warn('[os] plano não renovado:', e?.message || e); }
       delete os.nf_path;
       res.json({ os });
     } catch (err) { falha(res, err, 'concluir a OS'); }
@@ -438,10 +444,8 @@ export function registrarOs(r, autenticar) {
         status: 'cancelada', motivo_cancelamento: motivo, cancelado_por: req.usuario.email, cancelado_em: new Date().toISOString(),
       });
       await historico(id, req.usuario.email, 'Cancelou a OS', motivo);
-      if (os.plano_item_id) {
-        await sb(`/rest/v1/frota_plano_itens?id=eq.${os.plano_item_id}&os_aberta_id=eq.${id}`, { method: 'PATCH', body: { os_aberta_id: null } })
-          .catch((e) => console.warn('[os] plano não liberado:', e?.message || e));
-      }
+      await sb(`/rest/v1/frota_plano_itens?os_aberta_id=eq.${id}`, { method: 'PATCH', body: { os_aberta_id: null } })
+        .catch((e) => console.warn('[os] plano não liberado:', e?.message || e));
       delete os.nf_path;
       res.json({ os });
     } catch (err) { falha(res, err, 'cancelar a OS'); }

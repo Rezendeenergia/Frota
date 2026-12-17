@@ -15,8 +15,12 @@ const _pl = {
   dados: null,        // { hoje, itens, servicos, podeGerir }
   filtro: 'atencao',  // atencao (vencido+próximo) | vencido | proximo | em_dia | sem_base | ''
   busca: '',
-  vista: 'lista',     // lista | calendario
+  vista: 'lista',     // lista | calendario | veiculos | modelos
   mes: null,          // 'AAAA-MM' do calendário
+  diaAberto: null,    // 'AAAA-MM-DD|PLACA' detalhado abaixo do calendário
+  uso: null,          // { hoje, veiculos, podeGerir } (vista veiculos)
+  modelos: null,      // { modelos, podeGerir } (vista modelos)
+  soPlano: true,      // vista veiculos: só os que têm plano
 };
 
 const _PL_SIT = {
@@ -38,8 +42,8 @@ function _plEstilo() {
     .pl-dia.fora { opacity: .4; }
     .pl-dia.hoje { border-color: var(--laranja); box-shadow: 0 0 0 1px var(--laranja) inset; }
     .pl-dia .d { font-weight: 700; color: var(--texto-3); margin-bottom: .2rem; }
-    .pl-ev { display: block; border-radius: 4px; padding: .1rem .3rem; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      background: var(--ok-fundo); color: var(--ok); cursor: default; }
+    .pl-ev { display: block; width: 100%; text-align: left; border: 0; font: inherit; cursor: pointer; border-radius: 4px; padding: .1rem .3rem; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      background: var(--ok-fundo); color: var(--ok); }
     .pl-ev.proximo { background: var(--aviso-fundo); color: var(--aviso); }
     .pl-ev.vencido { background: var(--alerta-fundo); color: var(--alerta); }
     .pl-calnav { display: flex; gap: .5rem; align-items: center; margin-bottom: .6rem; }
@@ -50,6 +54,8 @@ function _plEstilo() {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .15rem .6rem; }
     .pl-placas label { display: flex; gap: .35rem; align-items: center; font-size: .84rem; font-weight: 500; color: var(--texto); }
     .pl-placas input { min-height: 0 !important; width: auto !important; }
+    #plModItens .mi-serv { min-width: 320px; }
+    #plModItens td { padding-top: .3rem; padding-bottom: .3rem; }
     @media (max-width: 640px) { .pl-dia { min-height: 56px; font-size: .66rem; } }
   `;
   document.head.appendChild(st);
@@ -89,14 +95,16 @@ function _plDesenhar() {
       <div class="cr-abas" style="margin:0">
         <button class="cr-aba ${_pl.vista === 'lista' ? 'ativa' : ''}" data-vista="lista">Lista</button>
         <button class="cr-aba ${_pl.vista === 'calendario' ? 'ativa' : ''}" data-vista="calendario">Calendário</button>
+        <button class="cr-aba ${_pl.vista === 'veiculos' ? 'ativa' : ''}" data-vista="veiculos" title="Horímetro/KM atual e média de uso por dia">Horímetro e KM</button>
+        <button class="cr-aba ${_pl.vista === 'modelos' ? 'ativa' : ''}" data-vista="modelos" title="Planos por tipo de máquina ou veículo">Modelos por tipo</button>
       </div>
       ${podeGerir ? `<button class="cr-btn peq" id="plAlerta" title="Envia agora o e-mail de vencidas e próximas">Enviar alerta</button>
         <button class="cr-btn principal" id="plNovo" style="flex:0 0 auto">+ Novo item</button>` : ''}
     </div>
-    <div class="os-cards">${cards.map((c) =>
+    <div class="os-cards" ${['veiculos', 'modelos'].includes(_pl.vista) ? 'hidden' : ''}>${cards.map((c) =>
       `<button class="os-card ${_pl.filtro === c.id ? 'ativo' : ''}" data-f="${c.id}"><div class="n">${c.n}</div><div class="r">${esc(c.r)}</div></button>`).join('')}</div>
-    <div class="cr-filtros">
-      <div class="cr-campo"><label>Buscar placa ou serviço</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
+    <div class="cr-filtros" ${_pl.vista === 'modelos' ? 'hidden' : ''}>
+      <div class="cr-campo"><label>${_pl.vista === 'veiculos' ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
     </div>
     <div id="plCorpo"></div>`;
   document.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { _pl.filtro = b.dataset.f; _plDesenhar(); }));
@@ -115,16 +123,18 @@ function _plDesenhar() {
   _plCorpo();
 }
 
-function _plFiltrados() {
+function _plFiltrados(todasSituacoes = false) {
   const b = _pl.busca.trim().toLowerCase();
   return _pl.dados.itens
-    .filter((i) => !_pl.filtro ? true : _pl.filtro === 'atencao' ? ['vencido', 'proximo'].includes(i.situacao) : i.situacao === _pl.filtro)
+    .filter((i) => todasSituacoes || !_pl.filtro ? true : _pl.filtro === 'atencao' ? ['vencido', 'proximo'].includes(i.situacao) : i.situacao === _pl.filtro)
     .filter((i) => !b || i.placa.toLowerCase().includes(b) || i.servico.toLowerCase().includes(b) || (i.veiculo?.modelo || '').toLowerCase().includes(b))
     .sort((a, b2) => (_PL_ORDEM[a.situacao] - _PL_ORDEM[b2.situacao]) || String(a.previsto || '9').localeCompare(String(b2.previsto || '9')) || a.placa.localeCompare(b2.placa));
 }
 
 function _plCorpo() {
   if (_pl.vista === 'calendario') return _plCalendario();
+  if (_pl.vista === 'veiculos') return _plVeiculos();
+  if (_pl.vista === 'modelos') return _plModelos();
   const el = document.getElementById('plCorpo');
   const lista = _plFiltrados();
   const g = _pl.dados.podeGerir;
@@ -142,7 +152,7 @@ function _plCorpo() {
     const f = t.tipo === 'dias' ? (t.falta <= 0 ? `venceu há ${-t.falta} dia(s)` : `em ${t.falta} dia(s)`)
       : t.tipo === 'km' ? (t.falta <= 0 ? `passou ${Math.abs(t.falta).toLocaleString('pt-BR')} km` : `faltam ${t.falta.toLocaleString('pt-BR')} km`)
         : (t.falta <= 0 ? `passou ${Math.abs(t.falta)} h` : `faltam ${t.falta} h`);
-    return `<div class="pl-gat">${esc(t.texto)} <span class="sub">(${esc(f)})</span></div>`;
+    return `<div class="pl-gat">${esc(t.texto)} <span class="sub">(${esc(f)}${t.estimado ? ', estimado pela média' : ''})</span></div>`;
   }).join('');
   el.innerHTML = `
     <div class="tabela-wrap"><table class="cr-tabela">
@@ -155,8 +165,8 @@ function _plCorpo() {
         if (g) acoes.push(`<button class="cr-btn peq" data-exec="${i.id}" title="Registrar uma execução feita sem OS">Feito</button>`,
           `<button class="cr-btn peq" data-editar="${i.id}">Editar</button>`);
         return `<tr>
-          <td><b>${esc(i.placa)}</b><div class="sub">${esc(i.veiculo?.modelo || '')}${i.uso?.km != null ? ` · KM ${Number(i.uso.km).toLocaleString('pt-BR')}` : ''}</div></td>
-          <td>${esc(i.servico)}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}</td>
+          <td><b>${esc(i.placa)}</b><div class="sub">${esc(i.veiculo?.modelo || '')}${i.intervalo_horas && i.uso?.horimetro != null ? ` · ${Number(i.uso.horimetro).toLocaleString('pt-BR')} h` : i.uso?.km != null ? ` · KM ${Number(i.uso.km).toLocaleString('pt-BR')}` : ''}</div></td>
+          <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}</td>
           <td>${esc(intervalo(i))}</td>
           <td>${esc(ultima(i))}</td>
           <td>${proximo(i)}</td>
@@ -195,13 +205,17 @@ function _plCalendario() {
   const [ano, mes] = _pl.mes.split('-').map(Number);
   const primeiro = new Date(Date.UTC(ano, mes - 1, 1));
   const inicio = new Date(primeiro.getTime() - primeiro.getUTCDay() * 86400000);
-  const lista = _plFiltrados();
+  const lista = _plFiltrados(true); // o calendário mostra tudo (os cartões filtram só a lista)
   const atrasados = lista.filter((i) => i.situacao === 'vencido');
+  const semData = lista.filter((i) => !i.previsto && i.situacao !== 'sem_base' && (i.intervalo_horas || i.intervalo_km));
+  // Um evento por veículo e dia (a revisão), com a lista de serviços.
   const porDia = {};
   for (const i of lista) {
     if (!i.previsto) continue;
     const dia = i.previsto < hoje ? hoje : i.previsto; // vencidos aparecem hoje
-    (porDia[dia] ||= []).push(i);
+    const grupo = ((porDia[dia] ||= {})[i.placa] ||= { placa: i.placa, dia, itens: [], situacao: 'em_dia' });
+    grupo.itens.push(i);
+    if (_PL_ORDEM[i.situacao] < _PL_ORDEM[grupo.situacao]) grupo.situacao = i.situacao;
   }
   const nomeMes = primeiro.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const diasNoMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
@@ -210,21 +224,24 @@ function _plCalendario() {
   for (let k = 0; k < celulas; k++) {
     const d = new Date(inicio.getTime() + k * 86400000);
     const iso = d.toISOString().slice(0, 10);
-    const evs = porDia[iso] || [];
+    const evs = Object.values(porDia[iso] || {}).sort((a, b) => _PL_ORDEM[a.situacao] - _PL_ORDEM[b.situacao] || a.placa.localeCompare(b.placa));
     html += `<div class="pl-dia ${d.getUTCMonth() !== mes - 1 ? 'fora' : ''} ${iso === hoje ? 'hoje' : ''}">
       <div class="d">${d.getUTCDate()}</div>
-      ${evs.slice(0, 4).map((i) => `<span class="pl-ev ${i.situacao}" title="${esc(`${i.placa} · ${i.servico}`)}">${esc(i.placa)} · ${esc(i.servico)}</span>`).join('')}
+      ${evs.slice(0, 4).map((g) => `<button type="button" class="pl-ev ${g.situacao}" data-dia="${esc(`${iso}|${g.placa}`)}"
+        title="${esc(g.itens.map((i) => i.servico).join('\n'))}">${esc(g.placa)} · ${g.itens.length === 1 ? esc(g.itens[0].servico) : `${g.itens.length} serviços`}</button>`).join('')}
       ${evs.length > 4 ? `<span class="sub">+${evs.length - 4}</span>` : ''}
     </div>`;
   }
   el.innerHTML = `
     ${atrasados.length ? `<div class="pl-atras"><b>${atrasados.length} vencida(s)</b> aparecem no dia de hoje.</div>` : ''}
+    ${semData.length ? `<div class="cr-ajuda" style="margin-bottom:.6rem">${semData.length} serviço(s) por horas/KM sem data prevista: falta a média de uso por dia do veículo (aba “Horímetro e KM”).</div>` : ''}
     <div class="pl-calnav">
       <button class="cr-btn peq" id="plAnt">‹</button><b>${esc(nomeMes)}</b><button class="cr-btn peq" id="plProx">›</button>
       <button class="cr-btn peq" id="plHoje">Hoje</button>
-      <span class="cr-ajuda">KM e horas viram data pela média de uso dos últimos 60 dias.</span>
+      <span class="cr-ajuda">Horas e KM viram data pela média de uso por dia (informada ou dos últimos 60 dias). Clique num veículo para ver a revisão.</span>
     </div>
-    <div class="pl-cal">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => `<div class="cab">${d}</div>`).join('')}${html}</div>`;
+    <div class="pl-cal">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => `<div class="cab">${d}</div>`).join('')}${html}</div>
+    <div id="plDiaDet"></div>`;
   const mover = (n) => {
     const d = new Date(Date.UTC(ano, mes - 1 + n, 1));
     _pl.mes = d.toISOString().slice(0, 7);
@@ -233,6 +250,73 @@ function _plCalendario() {
   document.getElementById('plAnt').addEventListener('click', () => mover(-1));
   document.getElementById('plProx').addEventListener('click', () => mover(1));
   document.getElementById('plHoje').addEventListener('click', () => { _pl.mes = hoje.slice(0, 7); _plCalendario(); });
+  el.querySelectorAll('[data-dia]').forEach((b) => b.addEventListener('click', () => {
+    _pl.diaAberto = b.dataset.dia;
+    const [dia, placa] = b.dataset.dia.split('|');
+    _plRevisao(porDia[dia]?.[placa]);
+  }));
+  if (_pl.diaAberto) {
+    const [dia, placa] = _pl.diaAberto.split('|');
+    if (porDia[dia]?.[placa]) _plRevisao(porDia[dia][placa]);
+  }
+}
+
+/** Detalhe de uma revisão (um veículo num dia): serviços, OS única e "feito". */
+function _plRevisao(g) {
+  const el = document.getElementById('plDiaDet');
+  if (!el || !g) return;
+  const pode = _pl.dados.podeGerir;
+  const livres = g.itens.filter((i) => !i.os_aberta_id);
+  const osAbertas = [...new Set(g.itens.map((i) => i.os_aberta_id).filter(Boolean))];
+  const u = g.itens[0]?.uso || {};
+  el.innerHTML = `
+    <div class="cr-form" style="margin-top:1rem;max-width:none">
+      <div class="os-topo" style="margin:0 0 .5rem"><h3 style="margin:0">${esc(g.placa)} · previsto ${_crBr(g.dia)}</h3>
+        <span class="sub">${esc(g.itens[0]?.veiculo?.modelo || '')}${u.horimetro != null ? ` · horímetro ${Number(u.horimetro).toLocaleString('pt-BR')} h` : ''}${u.km != null && u.kmFonte !== 'cadastro' ? ` · KM ${Number(u.km).toLocaleString('pt-BR')}` : ''}</span>
+        <span style="flex:1"></span><button class="cr-btn peq" id="plDetFechar">Fechar</button></div>
+      <table class="cr-tabela"><thead><tr>${pode ? '<th><input type="checkbox" id="plDetTodos" checked></th>' : ''}<th>Serviço</th><th>Situação</th></tr></thead><tbody>
+        ${g.itens.map((i) => `<tr>${pode ? `<td><input type="checkbox" class="plDetIt" value="${i.id}" checked></td>` : ''}
+          <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}</td>
+          <td><span class="cr-chip ${(_PL_SIT[i.situacao] || {}).classe || ''}">${esc((_PL_SIT[i.situacao] || {}).rotulo || i.situacao)}</span>${i.os_aberta_id ? '<div class="sub">OS aberta</div>' : ''}</td></tr>`).join('')}
+      </tbody></table>
+      ${pode ? `
+      <div class="cr-botoes" style="flex-wrap:wrap">
+        ${livres.length ? '<button class="cr-btn principal" id="plDetOs">Gerar uma OS com os marcados</button>' : ''}
+        ${osAbertas.map((id) => `<button class="cr-btn" data-veros="${id}">Ver OS aberta</button>`).join('')}
+      </div>
+      <div class="cr-grade" style="margin-top:.6rem">
+        <div class="cr-campo"><label>Feito em</label><input id="plDetData" type="date" max="${esc(_pl.dados.hoje)}" value="${esc(_pl.dados.hoje)}"></div>
+        <div class="cr-campo"><label>Horímetro</label><input id="plDetH" inputmode="decimal" value="${esc(u.horimetro ?? '')}"></div>
+        <div class="cr-campo"><label>KM</label><input id="plDetKm" type="number" min="0" inputmode="numeric" value="${esc(u.kmFonte !== 'cadastro' ? (u.km ?? '') : '')}"></div>
+        <div class="cr-campo" style="align-self:end"><button class="cr-btn" id="plDetFeito" title="Para revisão feita sem OS no sistema">Registrar marcados como feitos</button></div>
+      </div>
+      <div id="plDetMsg"></div>` : ''}
+    </div>`;
+  const marcados = () => [...el.querySelectorAll('.plDetIt')].filter((c) => c.checked).map((c) => Number(c.value));
+  document.getElementById('plDetFechar').addEventListener('click', () => { _pl.diaAberto = null; el.innerHTML = ''; });
+  document.getElementById('plDetTodos')?.addEventListener('change', (e) => el.querySelectorAll('.plDetIt').forEach((c) => { c.checked = e.target.checked; }));
+  el.querySelectorAll('[data-veros]').forEach((b) => b.addEventListener('click', () => _plIrParaOs(Number(b.dataset.veros))));
+  document.getElementById('plDetOs')?.addEventListener('click', async (e) => {
+    const ids = marcados().filter((id) => livres.some((i) => i.id === id));
+    if (!ids.length) return alert('Marque os serviços que ainda não têm OS.');
+    if (!confirm(`Abrir uma OS preventiva para ${g.placa} com ${ids.length} serviço(s)?`)) return;
+    e.target.disabled = true;
+    try {
+      const r = await api('/plano/gerar-os-lote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      _plIrParaOs(r.os.id);
+    } catch (err) { alert(err.message); e.target.disabled = false; }
+  });
+  document.getElementById('plDetFeito')?.addEventListener('click', async (e) => {
+    const ids = marcados();
+    if (!ids.length) return alert('Marque os serviços feitos.');
+    if (!confirm(`Registrar ${ids.length} serviço(s) de ${g.placa} como feitos?`)) return;
+    _pl.diaAberto = null;
+    await _plPost('/plano/executado-lote', {
+      ids, data: document.getElementById('plDetData').value,
+      horimetro: document.getElementById('plDetH').value, km: document.getElementById('plDetKm').value,
+    }, e.target, document.getElementById('plDetMsg'));
+  });
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 // ---------------- Formulários ----------------
@@ -352,4 +436,251 @@ async function _plPost(rota, corpo, botao, msg) {
     msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`;
     botao.disabled = false;
   }
+}
+
+// ---------------- Horímetro e KM (uso de cada veículo) ----------------
+
+const _plNum = (v, casas = 0) => (v === null || v === undefined || v === '' ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: casas }));
+const _PL_FONTE = { leitura: 'informado na tela', abastecimento: 'abastecimento', cadastro: 'cadastro' };
+
+async function _plVeiculos(recarregar = false) {
+  const el = document.getElementById('plCorpo');
+  if (!_pl.uso || recarregar) {
+    el.innerHTML = '<div class="estado-global"><span class="spinner"></span> Carregando os veículos…</div>';
+    try { _pl.uso = await api('/plano/uso'); } catch (err) { el.innerHTML = `<div class="aviso-erro">⚠️ ${esc(err.message)}</div>`; return; }
+  }
+  const b = _pl.busca.trim().toLowerCase();
+  const lista = _pl.uso.veiculos
+    .filter((v) => !_pl.soPlano || v.itens > 0 || b)
+    .filter((v) => !b || `${v.placa} ${v.modelo} ${v.tipo}`.toLowerCase().includes(b));
+  const media = (inf, calc, un) => inf != null
+    ? `<b>${_plNum(inf, 1)} ${un}</b><div class="sub">informada${calc != null ? ` · calculada ${_plNum(calc, 1)}` : ''}</div>`
+    : calc != null ? `${_plNum(calc, 1)} ${un}<div class="sub">calculada (60 dias)</div>` : '<span class="sub">sem média</span>';
+  const leitura = (val, data, fonte, un) => val == null ? '—'
+    : `${_plNum(val, 1)} ${un}<div class="sub">${esc(_PL_FONTE[fonte] || '')}${data ? ` · ${_crBr(data)}` : ''}</div>`;
+  el.innerHTML = `
+    <p class="cr-intro">Atualize o horímetro (máquinas) ou o KM (caminhões e carros) sempre que tiver a leitura: a previsão do plano e o calendário se corrigem na hora.
+      A <b>média por dia</b> informada aqui vale mais que a calculada pelo abastecimento.</p>
+    <label class="cr-ajuda" style="display:flex;gap:.4rem;align-items:center;margin-bottom:.5rem"><input type="checkbox" id="plSoPlano" ${_pl.soPlano ? 'checked' : ''} style="width:auto;min-height:0"> Só veículos que já têm plano</label>
+    ${lista.length ? `<div class="tabela-wrap"><table class="cr-tabela">
+      <thead><tr><th>Veículo</th><th>Horímetro atual</th><th>Horas por dia</th><th>KM atual</th><th>KM por dia</th><th>Itens no plano</th><th></th></tr></thead>
+      <tbody>${lista.map((v) => {
+        const u = v.uso || {};
+        return `<tr>
+          <td><b>${esc(v.placa)}</b><div class="sub">${esc([v.modelo, v.tipo].filter(Boolean).join(' · '))}</div></td>
+          <td>${leitura(u.horimetro, u.horimetroData, u.horimetroFonte, 'h')}</td>
+          <td>${media(u.horasDiaInformado, u.horasDiaCalc, 'h')}</td>
+          <td>${u.kmFonte === 'cadastro' ? `<span class="sub">${_plNum(u.km)} (cadastro)</span>` : leitura(u.km, u.kmData, u.kmFonte, 'km')}</td>
+          <td>${media(u.kmDiaInformado, u.kmDiaCalc, 'km')}</td>
+          <td>${v.itens || '—'}</td>
+          <td><button class="cr-btn peq" data-uso="${esc(v.placa)}">Atualizar</button></td>
+        </tr><tr class="plUsoForm" data-form="${esc(v.placa)}" hidden><td colspan="7"></td></tr>`;
+      }).join('')}</tbody></table></div>`
+    : `<div class="cr-vazio">${_pl.soPlano ? 'Nenhum veículo com plano ainda. Desmarque a opção acima para ver todos, ou aplique um modelo na aba “Modelos por tipo”.' : 'Nenhum veículo encontrado.'}</div>`}`;
+  document.getElementById('plSoPlano').addEventListener('change', (e) => { _pl.soPlano = e.target.checked; _plVeiculos(); });
+  el.querySelectorAll('[data-uso]').forEach((bt) => bt.addEventListener('click', () => _plUsoForm(bt.dataset.uso)));
+}
+
+function _plUsoForm(placa) {
+  const v = _pl.uso.veiculos.find((x) => x.placa === placa);
+  const u = v?.uso || {};
+  const linha = document.querySelector(`[data-form="${CSS.escape(placa)}"]`);
+  if (!linha) return;
+  if (!linha.hidden) { linha.hidden = true; return; }
+  const gestor = _pl.uso.podeGerir;
+  linha.hidden = false;
+  linha.firstElementChild.innerHTML = `
+    <form class="cr-grade plUsoF" novalidate>
+      <div class="cr-campo"><label>Data da leitura</label><input name="data" type="date" max="${esc(_pl.uso.hoje)}" value="${esc(_pl.uso.hoje)}"></div>
+      <div class="cr-campo"><label>Horímetro (h)</label><input name="horimetro" inputmode="decimal" placeholder="${esc(u.horimetro ?? 'Ex.: 435')}"></div>
+      <div class="cr-campo"><label>KM</label><input name="km" type="number" min="0" inputmode="numeric" placeholder="${esc(u.kmFonte !== 'cadastro' ? (u.km ?? '') : '')}"></div>
+      ${gestor ? `
+      <div class="cr-campo"><label>Média: horas por dia</label><input name="horas_dia" inputmode="decimal" value="${esc(u.horasDiaInformado ?? '')}" placeholder="${esc(u.horasDiaCalc ?? 'Ex.: 8')}"></div>
+      <div class="cr-campo"><label>Média: KM por dia</label><input name="km_dia" inputmode="decimal" value="${esc(u.kmDiaInformado ?? '')}" placeholder="${esc(u.kmDiaCalc ?? 'Ex.: 120')}"></div>` : ''}
+      <div class="cr-campo" style="align-self:end"><button class="cr-btn principal" type="submit">Salvar</button></div>
+      <div class="cr-campo cheio plUsoMsg"></div>
+    </form>`;
+  const f = linha.querySelector('form');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries());
+    const msg = f.querySelector('.plUsoMsg');
+    const bt = f.querySelector('button');
+    bt.disabled = true; msg.innerHTML = '';
+    try {
+      const post = (rota, corpo) => api(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+      if (d.horimetro || d.km) await post('/plano/leitura', { placa, data: d.data, horimetro: d.horimetro, km: d.km });
+      const mudouMedia = gestor && (String(d.horas_dia ?? '') !== String(u.horasDiaInformado ?? '') || String(d.km_dia ?? '') !== String(u.kmDiaInformado ?? ''));
+      if (mudouMedia) await post('/plano/media', { placa, horas_dia: d.horas_dia, km_dia: d.km_dia });
+      if (!d.horimetro && !d.km && !mudouMedia) { msg.innerHTML = '<div class="cr-msg erro">Informe o horímetro, o KM ou a média.</div>'; bt.disabled = false; return; }
+      _pl.dados = await api('/plano'); // recalcula o plano com a nova leitura
+      await _plVeiculos(true);
+    } catch (err) { msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`; bt.disabled = false; }
+  });
+}
+
+// ---------------- Modelos por tipo de veículo ----------------
+
+const _PL_TIPO_ITEM = { preventiva: 'Preventiva (entra no plano)', diaria: 'Checagem diária', condicao: 'Quando necessário' };
+
+async function _plModelos(recarregar = false) {
+  const el = document.getElementById('plCorpo');
+  if (!_pl.modelos || recarregar) {
+    el.innerHTML = '<div class="estado-global"><span class="spinner"></span> Carregando os modelos…</div>';
+    try { _pl.modelos = await api('/plano/modelos'); } catch (err) { el.innerHTML = `<div class="aviso-erro">⚠️ ${esc(err.message)}</div>`; return; }
+  }
+  const { modelos, podeGerir } = _pl.modelos;
+  const conta = (m, tipo) => m.itens.filter((i) => i.tipo === tipo).length;
+  el.innerHTML = `
+    <div class="os-topo" style="margin-top:0">
+      <p class="cr-intro" style="margin:0;flex:1">Cada modelo é a lista de serviços de um tipo de máquina ou veículo (ex.: escavadeira, retroescavadeira, trator, caminhão).
+        “Aplicar a veículos” cria os serviços preventivos no plano de cada placa escolhida.</p>
+      ${podeGerir ? '<button class="cr-btn principal" id="plModNovo" style="flex:0 0 auto">+ Novo modelo</button>' : ''}
+    </div>
+    ${modelos.length ? `<div class="tabela-wrap"><table class="cr-tabela">
+      <thead><tr><th>Modelo</th><th>Tipo de veículo</th><th>Serviços</th><th>Aplicado em</th><th></th></tr></thead>
+      <tbody>${modelos.map((m) => `<tr>
+        <td><b>${esc(m.nome)}</b><div class="sub">por ${m.medida === 'km' ? 'KM' : m.medida === 'dias' ? 'tempo' : 'horímetro'}${m.obs ? ` · ${esc(m.obs)}` : ''}</div></td>
+        <td>${esc(m.tipo_veiculo || '—')}</td>
+        <td>${conta(m, 'preventiva')} preventivos<div class="sub">${conta(m, 'diaria')} diários · ${conta(m, 'condicao')} quando necessário</div></td>
+        <td>${m.placas.length ? esc(m.placas.join(', ')) : '—'}</td>
+        <td><div class="cr-acoes">
+          <button class="cr-btn peq" data-modver="${m.id}">${podeGerir ? 'Ver / editar' : 'Ver'}</button>
+          ${podeGerir ? `<button class="cr-btn peq" data-modapl="${m.id}">Aplicar a veículos</button>` : ''}
+        </div></td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="cr-vazio">Nenhum modelo ainda.</div>'}`;
+  const porId = (id) => modelos.find((m) => String(m.id) === String(id));
+  document.getElementById('plModNovo')?.addEventListener('click', () => _plModeloForm(null));
+  el.querySelectorAll('[data-modver]').forEach((b) => b.addEventListener('click', () => _plModeloForm(porId(b.dataset.modver))));
+  el.querySelectorAll('[data-modapl]').forEach((b) => b.addEventListener('click', () => _plAplicar(porId(b.dataset.modapl))));
+}
+
+function _plModeloForm(m) {
+  const pode = _pl.modelos.podeGerir;
+  const alvo = document.getElementById('manutSub');
+  const mod = m || { nome: '', tipo_veiculo: '', medida: 'horas', obs: '', itens: [] };
+  const tipos = [...new Set((_pl.uso?.veiculos || []).map((v) => v.tipo).filter(Boolean))].sort();
+  const linha = (i = {}) => `<tr data-id="${esc(i.id ?? '')}">
+    <td><input class="mi-serv" maxlength="150" value="${esc(i.servico || '')}" ${pode ? '' : 'disabled'}></td>
+    <td><input class="mi-grupo" maxlength="80" value="${esc(i.grupo || '')}" placeholder="Ex.: Cada 500 horas" ${pode ? '' : 'disabled'}></td>
+    <td><select class="mi-tipo" ${pode ? '' : 'disabled'}>${Object.entries(_PL_TIPO_ITEM).map(([k, r]) => `<option value="${k}" ${(i.tipo || 'preventiva') === k ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></td>
+    <td><input class="mi-h" inputmode="decimal" value="${esc(i.intervalo_horas ?? '')}" size="6" ${pode ? '' : 'disabled'}></td>
+    <td><input class="mi-km" inputmode="numeric" value="${esc(i.intervalo_km ?? '')}" size="7" ${pode ? '' : 'disabled'}></td>
+    <td><input class="mi-d" inputmode="numeric" value="${esc(i.intervalo_dias ?? '')}" size="5" ${pode ? '' : 'disabled'}></td>
+    <td style="text-align:center"><input type="checkbox" class="mi-unico" ${i.unico ? 'checked' : ''} ${pode ? '' : 'disabled'} style="width:auto;min-height:0"></td>
+    <td>${pode ? '<button type="button" class="cr-btn peq mi-tirar" title="Tirar o serviço">✕</button>' : ''}</td></tr>`;
+  alvo.innerHTML = `
+    <div class="os-topo"><button class="cr-btn peq" id="plVoltar">← Modelos</button>
+      <h3>${m ? esc(m.nome) : 'Novo modelo de plano'}</h3></div>
+    <form class="cr-form" id="plModF" novalidate style="max-width:none">
+      <div class="cr-grade">
+        <div class="cr-campo"><label>Nome <span class="obr">*</span></label><input name="nome" maxlength="120" value="${esc(mod.nome)}" placeholder="Ex.: Retroescavadeira CAT 416" ${pode ? '' : 'disabled'}></div>
+        <div class="cr-campo"><label>Tipo de veículo</label><input name="tipo_veiculo" list="plTipos" maxlength="60" value="${esc(mod.tipo_veiculo || '')}" placeholder="Ex.: RETROESCAVADEIRA" ${pode ? '' : 'disabled'}>
+          <datalist id="plTipos">${tipos.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
+        <div class="cr-campo"><label>Conta por</label><select name="medida" ${pode ? '' : 'disabled'}>
+          <option value="horas" ${mod.medida === 'horas' ? 'selected' : ''}>Horímetro (máquinas)</option>
+          <option value="km" ${mod.medida === 'km' ? 'selected' : ''}>KM (caminhões e carros)</option>
+          <option value="dias" ${mod.medida === 'dias' ? 'selected' : ''}>Tempo (dias)</option></select></div>
+        <div class="cr-campo"><label>Observação</label><input name="obs" maxlength="500" value="${esc(mod.obs || '')}" ${pode ? '' : 'disabled'}></div>
+      </div>
+      <p class="cr-ajuda">Intervalo: preencha horas, KM e/ou dias (vence o que chegar primeiro). “Só uma vez” = serviço das primeiras horas (amaciamento).
+        Checagens diárias e “quando necessário” ficam como checklist e não entram no calendário.</p>
+      <div class="tabela-wrap"><table class="cr-tabela" id="plModItens">
+        <thead><tr><th>Serviço</th><th>Grupo</th><th>Tipo</th><th>Horas</th><th>KM</th><th>Dias</th><th>Só uma vez</th><th></th></tr></thead>
+        <tbody>${(mod.itens.length ? mod.itens : [{}]).map(linha).join('')}</tbody></table></div>
+      ${pode ? `<div class="cr-botoes"><button type="button" class="cr-btn" id="plModMais">+ Serviço</button>
+        <span style="flex:1"></span><button type="submit" class="cr-btn principal" id="plModSalvar">Salvar modelo</button></div>` : ''}
+      <div id="plMsg"></div>
+    </form>`;
+  document.getElementById('plVoltar').addEventListener('click', () => { _pl.vista = 'modelos'; _plDesenhar(); });
+  const corpo = document.querySelector('#plModItens tbody');
+  const ligarTirar = () => corpo.querySelectorAll('.mi-tirar').forEach((b) => { b.onclick = () => b.closest('tr').remove(); });
+  ligarTirar();
+  document.getElementById('plModMais')?.addEventListener('click', () => { corpo.insertAdjacentHTML('beforeend', linha()); ligarTirar(); corpo.lastElementChild.querySelector('input').focus(); });
+  document.getElementById('plModF').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    d.id = m?.id || null;
+    d.itens = [...corpo.querySelectorAll('tr')].map((tr) => ({
+      id: tr.dataset.id || null,
+      servico: tr.querySelector('.mi-serv').value, grupo: tr.querySelector('.mi-grupo').value, tipo: tr.querySelector('.mi-tipo').value,
+      intervalo_horas: tr.querySelector('.mi-h').value, intervalo_km: tr.querySelector('.mi-km').value, intervalo_dias: tr.querySelector('.mi-d').value,
+      unico: tr.querySelector('.mi-unico').checked,
+    })).filter((x) => x.servico.trim());
+    const bt = document.getElementById('plModSalvar');
+    bt.disabled = true;
+    try {
+      await api('/plano/modelos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+      _pl.vista = 'modelos'; _plDesenhar(); _plModelos(true);
+    } catch (err) {
+      document.getElementById('plMsg').innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`;
+      bt.disabled = false;
+    }
+  });
+}
+
+async function _plAplicar(m) {
+  const alvo = document.getElementById('manutSub');
+  if (!_pl.uso) {
+    alvo.innerHTML = '<div class="estado-global"><span class="spinner"></span> Carregando os veículos…</div>';
+    try { _pl.uso = await api('/plano/uso'); } catch (err) { alvo.innerHTML = `<div class="aviso-erro">⚠️ ${esc(err.message)}</div>`; return; }
+  }
+  const veics = [..._pl.uso.veiculos].sort((a, b) =>
+    ((b.tipo === m.tipo_veiculo) - (a.tipo === m.tipo_veiculo)) || a.placa.localeCompare(b.placa));
+  const porKm = m.medida === 'km';
+  const prev = m.itens.filter((i) => i.tipo === 'preventiva').length;
+  alvo.innerHTML = `
+    <div class="os-topo"><button class="cr-btn peq" id="plVoltar">← Modelos</button>
+      <h3>Aplicar “${esc(m.nome)}”</h3></div>
+    <form class="cr-form" id="plAplF" novalidate style="max-width:900px">
+      <p class="cr-intro">Marque os veículos e confira o ${porKm ? 'KM' : 'horímetro'} atual de cada um: é a base para calcular quando cada um dos ${prev} serviços vence.
+        Serviços que o veículo já tem por este modelo não são duplicados.</p>
+      <div class="cr-campo cheio">
+        <label>Como tratar as revisões anteriores?</label>
+        <label class="cr-ajuda" style="display:flex;gap:.4rem;align-items:center"><input type="radio" name="base" value="em_dia" checked style="width:auto;min-height:0">
+          Considerar que estão em dia (a próxima de cada serviço é o próximo múltiplo do intervalo; ex.: com 435 h, a de 500 h vence em 500 h)</label>
+        <label class="cr-ajuda" style="display:flex;gap:.4rem;align-items:center"><input type="radio" name="base" value="vazio" style="width:auto;min-height:0">
+          Não sei: deixar sem a última execução (informo depois em cada serviço)</label>
+      </div>
+      <div class="cr-filtros" style="margin:.6rem 0 .3rem"><input id="plAplFiltro" placeholder="Filtrar placa, modelo ou tipo" style="min-height:34px;max-width:260px"></div>
+      <div class="tabela-wrap" style="max-height:420px;overflow:auto"><table class="cr-tabela">
+        <thead><tr><th></th><th>Veículo</th><th>Tipo</th><th>${porKm ? 'KM atual' : 'Horímetro atual'}</th></tr></thead>
+        <tbody>${veics.map((v) => {
+          const u = v.uso || {};
+          const atual = porKm ? (u.kmFonte !== 'cadastro' ? u.km : '') : u.horimetro;
+          const aplicado = m.placas.includes(v.placa);
+          return `<tr data-txt="${esc(`${v.placa} ${v.modelo} ${v.tipo}`.toLowerCase())}">
+            <td><input type="checkbox" class="aplV" value="${esc(v.placa)}" style="width:auto;min-height:0"></td>
+            <td><b>${esc(v.placa)}</b><div class="sub">${esc(v.modelo)}${aplicado ? ' · já tem este modelo' : ''}</div></td>
+            <td>${esc(v.tipo || '')}</td>
+            <td><input class="aplVal" inputmode="decimal" value="${esc(atual ?? '')}" size="9" placeholder="${porKm ? 'KM' : 'horas'}"></td></tr>`;
+        }).join('')}</tbody></table></div>
+      <div id="plMsg"></div>
+      <div class="cr-botoes"><button type="submit" class="cr-btn principal" id="plAplSalvar">Aplicar</button></div>
+    </form>`;
+  document.getElementById('plVoltar').addEventListener('click', () => { _pl.vista = 'modelos'; _plDesenhar(); });
+  document.getElementById('plAplFiltro').addEventListener('input', (e) => {
+    const t = e.target.value.trim().toLowerCase();
+    alvo.querySelectorAll('tr[data-txt]').forEach((tr) => { tr.style.display = !t || tr.dataset.txt.includes(t) ? '' : 'none'; });
+  });
+  document.getElementById('plAplF').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('plMsg');
+    const escolhidos = [...alvo.querySelectorAll('.aplV')].filter((c) => c.checked).map((c) => {
+      const val = c.closest('tr').querySelector('.aplVal').value.trim();
+      return porKm ? { placa: c.value, km: val } : { placa: c.value, horimetro: val };
+    });
+    if (!escolhidos.length) { msg.innerHTML = '<div class="cr-msg erro">Marque pelo menos um veículo.</div>'; return; }
+    const base = new FormData(e.target).get('base');
+    const semValor = escolhidos.filter((x) => !(porKm ? x.km : x.horimetro)).map((x) => x.placa);
+    if (base === 'em_dia' && semValor.length && !confirm(`Sem ${porKm ? 'KM' : 'horímetro'} atual: ${semValor.join(', ')}. Esses ficam sem base. Continuar?`)) return;
+    const bt = document.getElementById('plAplSalvar');
+    bt.disabled = true; msg.innerHTML = '';
+    try {
+      const r = await api(`/plano/modelos/${m.id}/aplicar`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ veiculos: escolhidos, base }) });
+      alert(`${r.criados} serviço(s) criados no plano.${r.pulados ? ` ${r.pulados} já existiam ou já passaram (só uma vez).` : ''}`);
+      _pl.uso = null; _pl.modelos = null; _pl.vista = 'calendario';
+      await renderPlano();
+    } catch (err) { msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`; bt.disabled = false; }
+  });
 }
