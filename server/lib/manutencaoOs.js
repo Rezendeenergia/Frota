@@ -229,9 +229,12 @@ export function registrarOs(r, autenticar) {
         sb(`/rest/v1/frota_os_cotacoes?os_id=eq.${id}&select=id,fornecedor,valor,prazo_dias,obs,anexo_tipo,criado_por,criado_em&order=valor.asc,id.asc`),
         sb(`/rest/v1/frota_os_historico?os_id=eq.${id}&select=em,por,acao,detalhe&order=em.asc,id.asc`),
       ]);
-      const compras = await sb(`/rest/v1/frota_compras_rua?os_id=eq.${id}&select=id,data_compra,descricao,fornecedor,valor,status`).catch(() => []);
+      const [compras, checklist] = await Promise.all([
+        sb(`/rest/v1/frota_compras_rua?os_id=eq.${id}&select=id,data_compra,descricao,fornecedor,valor,status`).catch(() => []),
+        sb(`/rest/v1/frota_os_checklist?os_id=eq.${id}&select=*&order=ordem.asc,id.asc`).catch(() => null), // null = falta o SQL 009
+      ]);
       delete os.nf_path;
-      res.json({ os, cotacoes: cotacoes || [], historico: hist || [], compras: compras || [] });
+      res.json({ os, cotacoes: cotacoes || [], historico: hist || [], compras: compras || [], checklist });
     } catch (err) { falha(res, err, 'abrir a OS'); }
   });
 
@@ -435,6 +438,51 @@ export function registrarOs(r, autenticar) {
   });
 
   // Cancelar (com motivo).
+  // Lista de checagem da OS: incluir item, marcar feito / não feito, remover.
+  const osAbertaParaChecklist = async (id) => {
+    const [os] = (await sb(`/rest/v1/frota_os?id=eq.${id}&select=id,status`)) || [];
+    if (!os) throw erroUso('OS não encontrada.', 404);
+    if (!['cotacao', 'pagamento', 'execucao'].includes(os.status)) throw erroUso('A OS já foi encerrada.');
+  };
+  r.post('/os/:id/checklist', autenticar, gestor, json, async (req, res) => {
+    try {
+      const id = idValido(req.params.id);
+      const itens = [].concat(req.body?.itens || req.body?.item || []).map((x) => texto(x, 200)).filter(Boolean).slice(0, 200);
+      if (!itens.length) throw erroUso('Escreva o item.');
+      await osAbertaParaChecklist(id);
+      const [ult] = (await sb(`/rest/v1/frota_os_checklist?os_id=eq.${id}&select=ordem&order=ordem.desc&limit=1`)) || [];
+      let ordem = ult?.ordem || 0;
+      const grupo = texto(req.body?.grupo, 150) || 'Incluídos na OS';
+      await sb('/rest/v1/frota_os_checklist', { method: 'POST', body: itens.map((item) => ({ os_id: id, item, grupo, ordem: ++ordem })) });
+      res.status(201).json({ ok: true });
+    } catch (err) { falha(res, err, 'incluir na lista'); }
+  });
+  r.post('/os/:id/checklist/:cid', autenticar, gestor, json, async (req, res) => {
+    try {
+      const id = idValido(req.params.id); const cid = idValido(req.params.cid);
+      const situacao = ['pendente', 'feito', 'nao_feito'].includes(req.body?.situacao) ? req.body.situacao : null;
+      if (!situacao) throw erroUso('Situação inválida.');
+      await osAbertaParaChecklist(id);
+      const [l] = (await sb(`/rest/v1/frota_os_checklist?id=eq.${cid}&os_id=eq.${id}&select=id`, {
+        method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: {
+          situacao, obs: req.body?.obs === undefined ? undefined : (texto(req.body.obs, 300) || null),
+          marcado_por: situacao === 'pendente' ? null : req.usuario.email, marcado_em: situacao === 'pendente' ? null : new Date().toISOString(),
+        },
+      })) || [];
+      if (!l) throw erroUso('Item não encontrado.', 404);
+      res.json({ ok: true });
+    } catch (err) { falha(res, err, 'marcar o item'); }
+  });
+  r.post('/os/:id/checklist/:cid/remover', autenticar, gestor, async (req, res) => {
+    try {
+      const id = idValido(req.params.id); const cid = idValido(req.params.cid);
+      await osAbertaParaChecklist(id);
+      await sb(`/rest/v1/frota_os_checklist?id=eq.${cid}&os_id=eq.${id}`, { method: 'DELETE' });
+      res.json({ ok: true });
+    } catch (err) { falha(res, err, 'remover o item'); }
+  });
+
   r.post('/os/:id/cancelar', autenticar, gestor, json, async (req, res) => {
     try {
       const id = idValido(req.params.id);

@@ -46,6 +46,7 @@ const DIA_MS = 86400000;
 function erroUso(msg, status = 400) { return Object.assign(new Error(msg), { status, uso: true }); }
 function falha(res, err, contexto) {
   if (err?.uso) return res.status(err.status).json({ erro: err.message });
+  if (/checklist/.test(String(err?.message))) return res.status(503).json({ erro: 'Falta aplicar o SQL 009 no banco para salvar a lista de checagem.' });
   console.error(`[plano] ${contexto}:`, err?.message || err);
   res.status(err?.status || 502).json({ erro: err?.status === 503 ? err.message : `Falha ao ${contexto}. Tente de novo.` });
 }
@@ -251,6 +252,7 @@ function validarItem(c, { parcial = false } = {}) {
     obs: texto(c.obs, 500) || null,
   };
   if (dados.intervalo_horas === 0) dados.intervalo_horas = null;
+  if (c.checklist !== undefined) dados.checklist = limparChecklist(c.checklist);
   if (!dados.intervalo_km && !dados.intervalo_horas && !dados.intervalo_dias)
     erros.push('Informe pelo menos um intervalo (KM, horas ou dias).');
   if (c.ultima_data) {
@@ -264,6 +266,60 @@ function validarItem(c, { parcial = false } = {}) {
     else dados.ultimo_km = Math.round(uk);
   }
   return { erros, dados };
+}
+
+/** Lista de checagem: textos únicos, sem vazios (aceita lista ou texto com uma linha por item). */
+export function limparChecklist(v) {
+  const bruto = Array.isArray(v) ? v : String(v ?? '').split(/\r?\n/);
+  const vistos = new Set(); const lista = [];
+  for (const x of bruto) {
+    const s = texto(x, 200);
+    const k = s.toLowerCase();
+    if (!s || vistos.has(k)) continue;
+    vistos.add(k); lista.push(s);
+    if (lista.length >= 200) break;
+  }
+  return lista;
+}
+
+/**
+ * Linhas do checklist de uma OS gerada pelo plano. Cada serviço entra com a
+ * sua lista (ou ele mesmo, se não tiver lista). Se algum serviço veio de um
+ * modelo, entram também as checagens diárias e as "quando necessário" do
+ * modelo, para a revisão olhar a máquina inteira.
+ */
+export function montarChecklistOs(itens, modeloItens = []) {
+  const linhas = []; const vistos = new Set();
+  const add = (item, grupo) => {
+    const k = `${grupo}|${item}`.toLowerCase();
+    if (vistos.has(k)) return;
+    vistos.add(k); linhas.push({ item: texto(item, 200), grupo: texto(grupo, 150) || null, ordem: linhas.length + 1 });
+  };
+  for (const it of itens) {
+    const lista = Array.isArray(it.checklist) ? it.checklist : [];
+    if (lista.length) lista.forEach((x) => add(x, it.servico));
+    else add(it.servico, 'Serviços do plano');
+  }
+  for (const mi of modeloItens) {
+    add(mi.servico, mi.tipo === 'diaria' ? 'Checagem geral (diária)' : 'Verificar conforme o estado');
+  }
+  return linhas;
+}
+
+/** Grava o checklist da OS (antes do SQL 009 só avisa no log). */
+export async function gravarChecklistOs(osId, itens) {
+  try {
+    const modelos = [...new Set(itens.map((i) => i.modelo_id).filter(Boolean))];
+    const extras = modelos.length
+      ? ((await sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=in.(${modelos.join(',')})&tipo=in.(diaria,condicao)&select=servico,tipo&order=ordem.asc`)) || [])
+      : [];
+    const linhas = montarChecklistOs(itens, extras).map((l) => ({ ...l, os_id: osId }));
+    if (linhas.length) await sb('/rest/v1/frota_os_checklist', { method: 'POST', body: linhas });
+    return linhas.length;
+  } catch (e) {
+    console.warn('[plano] checklist da OS não gravado:', e?.message || e);
+    return 0;
+  }
 }
 
 // ---------------- Alerta por e-mail ----------------
@@ -326,7 +382,10 @@ export function registrarPlano(r, autenticar) {
   r.get('/plano', autenticar, async (req, res) => {
     try {
       const dados = await carregarPlano({ placa: placaLimpa(req.query.placa), incluirInativos: req.query.inativos === '1' });
-      res.json({ ...dados, servicos: SERVICOS_SUGERIDOS, podeGerir: podeGerir(req.usuario.email) });
+      const catalogo = await sb('/rest/v1/frota_plano_modelo_itens?select=servico&order=servico.asc&limit=3000').catch(() => []);
+      const sugestoes = [...new Set([...SERVICOS_SUGERIDOS, ...(catalogo || []).map((x) => x.servico),
+        ...dados.itens.flatMap((i) => (Array.isArray(i.checklist) ? i.checklist : []))])];
+      res.json({ ...dados, servicos: SERVICOS_SUGERIDOS, sugestoes, podeGerir: podeGerir(req.usuario.email) });
     } catch (err) { falha(res, err, 'carregar o plano'); }
   });
 
@@ -413,6 +472,7 @@ export function registrarPlano(r, autenticar) {
       await Promise.all([
         sb(`/rest/v1/frota_plano_itens?id=eq.${id}`, { method: 'PATCH', body: { os_aberta_id: os.id } }),
         sb('/rest/v1/frota_os_historico', { method: 'POST', body: { os_id: os.id, por: req.usuario.email, acao: 'Abriu a OS pelo plano de manutenção', detalhe: it.servico } }),
+        gravarChecklistOs(os.id, [it]),
       ]);
       res.status(201).json({ os });
     } catch (err) { falha(res, err, 'gerar a OS'); }
@@ -717,6 +777,7 @@ function registrarModelosELeituras(r, autenticar, gestor, json) {
       await Promise.all([
         sb(`/rest/v1/frota_plano_itens?id=in.(${livres.map((i) => i.id).join(',')})`, { method: 'PATCH', body: { os_aberta_id: os.id } }),
         sb('/rest/v1/frota_os_historico', { method: 'POST', body: { os_id: os.id, por: req.usuario.email, acao: 'Abriu a OS pelo plano de manutenção', detalhe: `${livres.length} serviço(s)` } }),
+        gravarChecklistOs(os.id, livres),
       ]);
       res.status(201).json({ os });
     } catch (err) { falha(res, err, 'gerar a OS da revisão'); }

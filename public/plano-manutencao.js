@@ -50,6 +50,11 @@ function _plEstilo() {
     .pl-calnav b { font-family: var(--f-titulo); font-size: 1rem; min-width: 150px; text-align: center; text-transform: capitalize; }
     .pl-atras { background: var(--alerta-fundo); color: var(--alerta); border-radius: var(--raio-p); padding: .6rem .8rem; font-size: .84rem; margin-bottom: .8rem; }
     .pl-gat { white-space: nowrap; }
+    .pl-chk { margin: 0; padding: .3rem .4rem .3rem 1.8rem; border: 1px solid var(--linha-forte); border-radius: var(--raio-p); background: var(--fundo); max-height: 320px; overflow: auto; }
+    .pl-chk li { padding: .2rem 0; font-size: .86rem; }
+    .pl-chk li span { margin-right: .4rem; }
+    .pl-chk li .cr-btn { padding: 0 .45rem; min-height: 24px; }
+    .pl-chk li.vazio { list-style: none; margin-left: -1.4rem; color: var(--texto-3); }
     .pl-dica { background: var(--sup-2, var(--fundo)); border: 1px solid var(--laranja); border-radius: var(--raio-p); padding: .6rem .8rem; font-size: .86rem; margin-bottom: .8rem; line-height: 1.5; }
     .pl-dica .cr-btn { margin-left: .4rem; }
     .pl-placas { max-height: 220px; overflow: auto; border: 1px solid var(--linha-forte); border-radius: var(--raio-p); padding: .4rem .6rem; background: var(--fundo);
@@ -168,7 +173,8 @@ function _plCorpo() {
           `<button class="cr-btn peq" data-editar="${i.id}">Editar</button>`);
         return `<tr>
           <td><b>${esc(i.placa)}</b><div class="sub">${esc(i.veiculo?.modelo || '')}${i.intervalo_horas && i.uso?.horimetro != null ? ` · ${Number(i.uso.horimetro).toLocaleString('pt-BR')} h` : i.uso?.km != null ? ` · KM ${Number(i.uso.km).toLocaleString('pt-BR')}` : ''}</div></td>
-          <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}</td>
+          <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}
+            ${i.checklist?.length ? `<div class="sub" title="${esc(i.checklist.join('\n'))}">✓ lista com ${i.checklist.length} item(ns)</div>` : ''}</td>
           <td>${esc(intervalo(i))}</td>
           <td>${esc(ultima(i))}</td>
           <td>${proximo(i)}</td>
@@ -278,7 +284,8 @@ function _plRevisao(g) {
         <span style="flex:1"></span><button class="cr-btn peq" id="plDetFechar">Fechar</button></div>
       <table class="cr-tabela"><thead><tr>${pode ? '<th><input type="checkbox" id="plDetTodos" checked></th>' : ''}<th>Serviço</th><th>Situação</th></tr></thead><tbody>
         ${g.itens.map((i) => `<tr>${pode ? `<td><input type="checkbox" class="plDetIt" value="${i.id}" checked></td>` : ''}
-          <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}</td>
+          <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}
+            ${i.checklist?.length ? `<div class="sub">${i.checklist.map(esc).join(' · ')}</div>` : ''}</td>
           <td><span class="cr-chip ${(_PL_SIT[i.situacao] || {}).classe || ''}">${esc((_PL_SIT[i.situacao] || {}).rotulo || i.situacao)}</span>${i.os_aberta_id ? '<div class="sub">OS aberta</div>' : ''}</td></tr>`).join('')}
       </tbody></table>
       ${pode ? `
@@ -350,8 +357,8 @@ function _plForm(item = null) {
             `<label data-txt="${esc(`${x.placa} ${x.modelo} ${x.setor}`.toLowerCase())}"><input type="checkbox" value="${esc(x.placa)}" data-setor="${esc(x.setor)}"> ${esc(x.placa)} <span class="sub">${esc(x.modelo)}</span></label>`).join('')}</div>
         </div>`}
         <div class="cr-campo cheio">
-          <label for="plServ">Serviço <span class="obr">*</span></label>
-          <input id="plServ" name="servico" list="plServs" maxlength="150" value="${esc(v.servico || '')}" placeholder="Ex.: Troca de óleo do motor e filtro">
+          <label for="plServ">Nome da manutenção <span class="obr">*</span></label>
+          <input id="plServ" name="servico" list="plServs" maxlength="150" value="${esc(v.servico || '')}" placeholder="Ex.: Revisão completa 10.000 km, Revisão 250 h, Troca de óleo">
           <datalist id="plServs">${_pl.dados.servicos.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
         </div>
         <div class="cr-campo"><label>A cada (KM)</label><input name="intervalo_km" type="number" min="1" inputmode="numeric" value="${esc(v.intervalo_km ?? '')}" placeholder="Ex.: 10000"></div>
@@ -364,6 +371,18 @@ function _plForm(item = null) {
         <div class="cr-campo"><label>Última execução: KM</label><input name="ultimo_km" type="number" min="0" inputmode="numeric" value="${esc(v.ultimo_km ?? '')}"></div>
         <div class="cr-campo"><label>Última execução: horímetro</label><input name="ultimo_horimetro" inputmode="decimal" value="${esc(v.ultimo_horimetro ?? '')}"></div>
         <div class="cr-campo"><label>Observação</label><input name="obs" maxlength="500" value="${esc(v.obs || '')}"></div>
+        <div class="cr-campo cheio">
+          <label>Lista de checagem desta manutenção <span class="cr-ajuda" id="plChkQtd"></span></label>
+          <p class="cr-ajuda" style="margin:.1rem 0 .4rem">Tudo o que será verificado ou trocado nesta manutenção. Ao gerar a OS, a lista vai junto e cada item é marcado como feito na OS.</p>
+          <ol class="pl-chk" id="plChk"></ol>
+          <div class="cr-filtros" style="margin:.4rem 0 0;align-items:flex-end">
+            <input id="plChkNovo" list="plChkSug" maxlength="200" placeholder="Ex.: Verificar pastilhas de freio" style="min-height:36px;flex:1;min-width:240px">
+            <datalist id="plChkSug">${(_pl.dados.sugestoes || _pl.dados.servicos).map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+            <button type="button" class="cr-btn peq" id="plChkAdd">+ Adicionar</button>
+            <select id="plChkModelo" style="min-height:36px;max-width:260px"><option value="">Copiar itens de um modelo…</option></select>
+            <button type="button" class="cr-btn peq" id="plChkColar" title="Cole vários itens, um por linha">Colar vários</button>
+          </div>
+        </div>
       </div>
       <div id="plMsg"></div>
       <div class="cr-botoes">
@@ -373,6 +392,45 @@ function _plForm(item = null) {
     </form>`;
 
   document.getElementById('plVoltar').addEventListener('click', () => _plDesenhar());
+  // Lista de checagem
+  const chk = Array.isArray(v.checklist) ? [...v.checklist] : [];
+  const desenharChk = () => {
+    const ol = document.getElementById('plChk');
+    ol.innerHTML = chk.length ? chk.map((x, k) => `<li><span>${esc(x)}</span>
+      <button type="button" class="cr-btn peq" data-chksub="${k}" title="Subir">↑</button>
+      <button type="button" class="cr-btn peq" data-chktira="${k}" title="Tirar">✕</button></li>`).join('')
+      : '<li class="vazio">Nenhum item ainda. Sem lista, a OS leva só o nome da manutenção.</li>';
+    document.getElementById('plChkQtd').textContent = chk.length ? `${chk.length} item(ns)` : '';
+    ol.querySelectorAll('[data-chktira]').forEach((b) => { b.onclick = () => { chk.splice(Number(b.dataset.chktira), 1); desenharChk(); }; });
+    ol.querySelectorAll('[data-chksub]').forEach((b) => { b.onclick = () => { const k = Number(b.dataset.chksub); if (k > 0) { [chk[k - 1], chk[k]] = [chk[k], chk[k - 1]]; desenharChk(); } }; });
+  };
+  const incluir = (lista) => {
+    for (const x of lista) {
+      const s = String(x || '').trim();
+      if (s && !chk.some((y) => y.toLowerCase() === s.toLowerCase())) chk.push(s.slice(0, 200));
+    }
+    desenharChk();
+  };
+  desenharChk();
+  const novo = document.getElementById('plChkNovo');
+  document.getElementById('plChkAdd').addEventListener('click', () => { incluir([novo.value]); novo.value = ''; novo.focus(); });
+  novo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); incluir([novo.value]); novo.value = ''; } });
+  document.getElementById('plChkColar').addEventListener('click', () => {
+    const txt = prompt('Cole os itens, um por linha:');
+    if (txt) incluir(txt.split(/\r?\n/));
+  });
+  const selModelo = document.getElementById('plChkModelo');
+  (async () => {
+    try {
+      if (!_pl.modelos) _pl.modelos = await api('/plano/modelos');
+      selModelo.insertAdjacentHTML('beforeend', _pl.modelos.modelos.map((m) => `<option value="${m.id}">${esc(m.nome)}</option>`).join(''));
+    } catch { selModelo.hidden = true; }
+  })();
+  selModelo.addEventListener('change', () => {
+    const m = _pl.modelos?.modelos.find((x) => String(x.id) === selModelo.value);
+    if (m && confirm(`Copiar os ${m.itens.length} itens de "${m.nome}" para a lista? Depois dá para tirar os que não forem desta manutenção.`)) incluir(m.itens.map((i) => i.servico));
+    selModelo.value = '';
+  });
   document.getElementById('plIrModelos')?.addEventListener('click', () => { _pl.vista = 'modelos'; _plDesenhar(); });
   const caixas = () => [...document.querySelectorAll('#plPlacas input')];
   const atualizaQtd = () => { const q = document.getElementById('plQtd'); if (q) q.textContent = `${caixas().filter((c) => c.checked).length} marcado(s)`; };
@@ -401,7 +459,8 @@ function _plForm(item = null) {
       dados.placas = caixas().filter((c) => c.checked).map((c) => c.value);
       if (!dados.placas.length) { msg.innerHTML = '<div class="cr-msg erro">Marque pelo menos um veículo.</div>'; return; }
     }
-    if (!String(dados.servico || '').trim()) { msg.innerHTML = '<div class="cr-msg erro">Informe o serviço.</div>'; return; }
+    if (!String(dados.servico || '').trim()) { msg.innerHTML = '<div class="cr-msg erro">Informe o nome da manutenção.</div>'; return; }
+    dados.checklist = chk;
     if (!dados.intervalo_km && !dados.intervalo_horas && !dados.intervalo_dias) {
       msg.innerHTML = '<div class="cr-msg erro">Informe pelo menos um intervalo (KM, horas ou dias).</div>'; return;
     }
