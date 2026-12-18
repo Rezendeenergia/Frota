@@ -55,7 +55,8 @@ function falha(res, err, contexto) {
 }
 
 const novoToken = () => crypto.randomBytes(9).toString('base64url');
-const ehMaquina = (v) => v.plate && String(v.status || '').toLowerCase() !== 'inativo' && categoriaVeiculo(v) === 'maquina';
+const ehMaquina = (v) => v.plate && String(v.status || '').toLowerCase() !== 'inativo'
+  && String(v.type || '').toUpperCase() !== 'BOMBONA' && categoriaVeiculo(v) === 'maquina';
 
 /** Máquinas ativas (as que fazem checagem diária). */
 export async function carregarMaquinas() {
