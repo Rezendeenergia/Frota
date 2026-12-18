@@ -120,6 +120,16 @@ function _osEstilo() {
     .os-hist li { padding: .35rem 0 .35rem .9rem; border-left: 2px solid var(--linha-forte); position: relative; }
     .os-hist li::before { content: ''; position: absolute; left: -5px; top: .65rem; width: 8px; height: 8px; border-radius: 50%; background: var(--laranja); }
     .os-hist .q { color: var(--texto-3); font-size: .75rem; }
+    .os-chk-barra { height: 6px; background: var(--sup-2); border-radius: 3px; overflow: hidden; margin-bottom: .6rem; }
+    .os-chk-barra span { display: block; height: 100%; background: var(--ok); }
+    .os-chk-grupo { font: 600 .74rem var(--f-texto); text-transform: uppercase; color: var(--texto-3); margin: .7rem 0 .2rem; }
+    .os-chk { display: flex; gap: .5rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--linha); font-size: .86rem; flex-wrap: wrap; }
+    .os-chk .i { width: 1.2rem; text-align: center; color: var(--texto-3); }
+    .os-chk .t { flex: 1; min-width: 200px; }
+    .os-chk .sub { font-size: .74rem; color: var(--texto-3); }
+    .os-chk.feito .i { color: var(--ok); }
+    .os-chk.feito .t { color: var(--texto-3); }
+    .os-chk.nao_feito .i, .os-chk.nao_feito .t { color: var(--alerta); }
     @media (max-width: 760px) { .os-blocos { grid-template-columns: 1fr; } }
   `;
   document.head.appendChild(st);
@@ -352,7 +362,7 @@ async function _osAbrir(id) {
 }
 
 function _osDesenharDetalhe() {
-  const { os, cotacoes, historico, compras } = _os.detalhe;
+  const { os, cotacoes, historico, compras, checklist } = _os.detalhe;
   const o = _os.opcoes;
   const st = _OS_STATUS[os.status] || { rotulo: os.status, classe: '' };
   const idx = _OS_ETAPAS.findIndex((e) => e.id === os.status);
@@ -424,12 +434,49 @@ function _osDesenharDetalhe() {
     ])}</div>`;
   }
 
+  // Lista de checagem (vem do plano de manutenção ou incluída na OS)
+  const chk = Array.isArray(checklist) ? checklist : null;
+  const pendentes = chk ? chk.filter((c) => c.situacao === 'pendente').length : 0;
+  let blocoChk = '';
+  if (chk && (chk.length || (aberta && g))) {
+    const editavel = aberta && g;
+    const grupos = [];
+    for (const c of chk) {
+      let gr = grupos.find((x) => x.nome === (c.grupo || ''));
+      if (!gr) grupos.push(gr = { nome: c.grupo || '', itens: [] });
+      gr.itens.push(c);
+    }
+    const feitos = chk.filter((c) => c.situacao === 'feito').length;
+    const naoFeitos = chk.filter((c) => c.situacao === 'nao_feito').length;
+    blocoChk = `
+      <div class="os-bloco cheio">
+        <h4>Lista de checagem <span class="cr-ajuda" style="font-weight:400">· ${feitos} de ${chk.length} feito(s)${naoFeitos ? ` · ${naoFeitos} não feito(s)` : ''}</span></h4>
+        ${chk.length ? `<div class="os-chk-barra"><span style="width:${chk.length ? Math.round((feitos / chk.length) * 100) : 0}%"></span></div>` : ''}
+        ${grupos.map((gr) => `
+          ${gr.nome ? `<div class="os-chk-grupo">${esc(gr.nome)}</div>` : ''}
+          ${gr.itens.map((c) => `<div class="os-chk ${c.situacao}">
+            <span class="i">${c.situacao === 'feito' ? '✔' : c.situacao === 'nao_feito' ? '✕' : '○'}</span>
+            <div class="t">${esc(c.item)}${c.obs ? `<div class="sub">${esc(c.obs)}</div>` : ''}${c.marcado_por ? `<div class="sub">${esc(c.marcado_por.split('@')[0])}</div>` : ''}</div>
+            ${editavel ? `<button class="cr-btn peq ${c.situacao === 'feito' ? 'principal' : ''}" style="flex:0 0 auto" data-chk="${c.id}" data-sit="feito">Feito</button>
+              <button class="cr-btn peq" data-chk="${c.id}" data-sit="nao_feito">Não feito</button>
+              <button class="cr-btn peq" data-chkdel="${c.id}" title="Tirar da lista">✕</button>` : ''}
+          </div>`).join('')}`).join('')}
+        ${!chk.length ? '<div class="cr-ajuda">Nenhum item. Inclua o que será verificado ou trocado nesta OS.</div>' : ''}
+        ${editavel ? `<div class="cr-filtros" style="margin-top:.6rem">
+          <input id="osChkNovo" maxlength="200" placeholder="Incluir item na lista (ex.: Verificar pneus)" style="min-height:36px;flex:1;min-width:240px">
+          <button class="cr-btn peq" id="osChkAdd">+ Incluir</button>
+          ${chk.some((c) => c.situacao === 'pendente') ? '<button class="cr-btn peq" id="osChkTodos">Marcar pendentes como feitos</button>' : ''}
+        </div>` : ''}
+      </div>`;
+  }
+
   // Bloco de conclusão (etapa 4)
   let blocoConc = '';
   if (['pagamento', 'execucao'].includes(os.status) && g) {
     blocoConc = `
       <div class="os-bloco">
         <h4>Concluir</h4>
+        ${pendentes ? `<div class="cr-msg" style="margin-bottom:.5rem">⚠️ ${pendentes} item(ns) da lista de checagem ainda pendente(s).</div>` : ''}
         <form id="osConcForm" class="cr-grade" novalidate>
           <div class="cr-campo"><label>Data de conclusão</label><input name="data_conclusao" type="date" max="${esc(o.hoje)}" value="${esc(o.hoje)}"></div>
           <div class="cr-campo"><label>KM de saída</label><input name="km_saida" type="number" min="0" inputmode="numeric" value="${esc(os.km ?? '')}"></div>
@@ -463,6 +510,7 @@ function _osDesenharDetalhe() {
         ['Oficina', esc(os.oficina || '')], ['Descrição', esc(os.descricao)], ['Aberta por', esc(os.criado_por)],
         ['Aprovada por', os.aprovado_por ? `${esc(os.aprovado_por)} em ${_crBr(os.aprovado_em)}` : ''],
       ])}</div>
+      ${blocoChk}
       ${blocoCot}
       ${blocoPag}
       ${blocoConc}
@@ -495,6 +543,37 @@ function _osDesenharDetalhe() {
       alert(r.enviado ? 'Pedido de aprovação enviado por e-mail.' : 'Registrado, mas o e-mail não está configurado. Avise quem aprova.');
       _osAbrir(os.id);
     });
+  });
+  document.querySelectorAll('[data-chk]').forEach((b) => b.addEventListener('click', async () => {
+    const c = chk.find((x) => String(x.id) === b.dataset.chk);
+    let situacao = b.dataset.sit;
+    if (c.situacao === situacao) situacao = 'pendente'; // clicar de novo desmarca
+    let obs;
+    if (situacao === 'nao_feito') {
+      obs = prompt('Por que não foi feito? (opcional)', c.obs || '');
+      if (obs === null) return;
+    }
+    await _osAcao(`/os/${os.id}/checklist/${c.id}`, { situacao, obs }, b, null, () => _osAbrir(os.id));
+  }));
+  document.querySelectorAll('[data-chkdel]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Tirar este item da lista?')) return;
+    await _osAcao(`/os/${os.id}/checklist/${b.dataset.chkdel}/remover`, {}, b, null, () => _osAbrir(os.id));
+  }));
+  const chkNovo = document.getElementById('osChkNovo');
+  const chkIncluir = async (botao) => {
+    if (!chkNovo.value.trim()) return;
+    await _osAcao(`/os/${os.id}/checklist`, { item: chkNovo.value }, botao, null, () => _osAbrir(os.id));
+  };
+  document.getElementById('osChkAdd')?.addEventListener('click', (e) => chkIncluir(e.target));
+  chkNovo?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); chkIncluir(document.getElementById('osChkAdd')); } });
+  document.getElementById('osChkTodos')?.addEventListener('click', async (e) => {
+    const pend = chk.filter((c) => c.situacao === 'pendente');
+    if (!confirm(`Marcar ${pend.length} item(ns) pendente(s) como feitos?`)) return;
+    e.target.disabled = true;
+    try {
+      for (const c of pend) await api(`/os/${os.id}/checklist/${c.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ situacao: 'feito' }) });
+    } catch (err) { alert(err.message); }
+    _osAbrir(os.id);
   });
   _osLigarForm('osCotForm', `/os/${os.id}/cotacoes`, 'osCotSalvar', 'osCotMsg', ['fornecedor', 'valor']);
   _osLigarForm('osPagForm', `/os/${os.id}/pagamento`, 'osPagSalvar', 'osPagMsg', ['forma_pagamento']);
