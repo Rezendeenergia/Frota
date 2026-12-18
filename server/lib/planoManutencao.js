@@ -320,8 +320,9 @@ export function limparChecklist(v) {
 /**
  * Linhas do checklist de uma OS gerada pelo plano. Cada serviço entra com a
  * sua lista (ou ele mesmo, se não tiver lista). Se algum serviço veio de um
- * modelo, entram também as checagens diárias e as "quando necessário" do
- * modelo, para a revisão olhar a máquina inteira.
+ * modelo, entram também as "quando necessário" do modelo, para a revisão olhar
+ * a máquina inteira. As checagens diárias ficam fora: o operador faz todo dia
+ * pelo celular (checagemDiaria.js).
  */
 export function montarChecklistOs(itens, modeloItens = []) {
   const linhas = []; const vistos = new Set();
@@ -336,7 +337,8 @@ export function montarChecklistOs(itens, modeloItens = []) {
     else add(it.servico, 'Serviços do plano');
   }
   for (const mi of modeloItens) {
-    add(mi.servico, mi.tipo === 'diaria' ? 'Checagem geral (diária)' : 'Verificar conforme o estado');
+    if (mi.tipo === 'diaria') continue;
+    add(mi.servico, 'Verificar conforme o estado');
   }
   return linhas;
 }
@@ -346,7 +348,7 @@ export async function gravarChecklistOs(osId, itens) {
   try {
     const modelos = [...new Set(itens.map((i) => i.modelo_id).filter(Boolean))];
     const extras = modelos.length
-      ? ((await sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=in.(${modelos.join(',')})&tipo=in.(diaria,condicao)&select=servico,tipo&order=ordem.asc`)) || [])
+      ? ((await sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=in.(${modelos.join(',')})&tipo=eq.condicao&select=servico,tipo&order=ordem.asc`)) || [])
       : [];
     const linhas = montarChecklistOs(itens, extras).map((l) => ({ ...l, os_id: osId }));
     if (linhas.length) await sb('/rest/v1/frota_os_checklist', { method: 'POST', body: linhas });
