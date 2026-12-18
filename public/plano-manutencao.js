@@ -15,7 +15,9 @@ const _pl = {
   dados: null,        // { hoje, itens, servicos, podeGerir }
   filtro: 'atencao',  // atencao (vencido+próximo) | vencido | proximo | em_dia | sem_base | ''
   busca: '',
-  vista: 'lista',     // lista | calendario | veiculos | modelos
+  vista: 'lista',     // lista (status da frota) | calendario | servicos | veiculos | modelos
+  status: '',         // filtro da lista da frota
+  categoria: '',      // maquina | caminhao | leve | outro
   mes: null,          // 'AAAA-MM' do calendário
   diaAberto: null,    // 'AAAA-MM-DD|PLACA' detalhado abaixo do calendário
   uso: null,          // { hoje, veiculos, podeGerir } (vista veiculos)
@@ -46,6 +48,10 @@ function _plEstilo() {
       background: var(--ok-fundo); color: var(--ok); }
     .pl-ev.proximo { background: var(--aviso-fundo); color: var(--aviso); }
     .pl-ev.vencido { background: var(--alerta-fundo); color: var(--alerta); }
+    .pl-ev.cotar { background: var(--info-fundo); color: var(--info); }
+    .pl-ev.retorno { background: var(--laranja-fundo); color: var(--laranja-texto); font-weight: 600; }
+    .pl-legenda { display: inline-flex; gap: .35rem; align-items: center; flex-wrap: wrap; font-size: .74rem; color: var(--texto-3); }
+    .pl-legenda i.pl-ev { display: inline-block; width: 12px; height: 12px; padding: 0; margin: 0 0 0 .4rem; }
     .pl-calnav { display: flex; gap: .5rem; align-items: center; margin-bottom: .6rem; }
     .pl-calnav b { font-family: var(--f-titulo); font-size: 1rem; min-width: 150px; text-align: center; text-transform: capitalize; }
     .pl-atras { background: var(--alerta-fundo); color: var(--alerta); border-radius: var(--raio-p); padding: .6rem .8rem; font-size: .84rem; margin-bottom: .8rem; }
@@ -100,18 +106,19 @@ function _plDesenhar() {
       <h3>Plano de manutenção</h3>
       <span style="flex:1"></span>
       <div class="cr-abas" style="margin:0">
-        <button class="cr-aba ${_pl.vista === 'lista' ? 'ativa' : ''}" data-vista="lista">Lista</button>
+        <button class="cr-aba ${_pl.vista === 'lista' ? 'ativa' : ''}" data-vista="lista" title="Status de cada veículo da frota">Lista</button>
         <button class="cr-aba ${_pl.vista === 'calendario' ? 'ativa' : ''}" data-vista="calendario">Calendário</button>
+        <button class="cr-aba ${_pl.vista === 'servicos' ? 'ativa' : ''}" data-vista="servicos" title="Cada serviço do plano, um por linha">Serviços</button>
         <button class="cr-aba ${_pl.vista === 'veiculos' ? 'ativa' : ''}" data-vista="veiculos" title="Horímetro/KM atual e média de uso por dia">Horímetro e KM</button>
         <button class="cr-aba ${_pl.vista === 'modelos' ? 'ativa' : ''}" data-vista="modelos" title="Planos por tipo de máquina ou veículo">Modelos por tipo</button>
       </div>
       ${podeGerir ? `<button class="cr-btn peq" id="plAlerta" title="Envia agora o e-mail de vencidas e próximas">Enviar alerta</button>
         <button class="cr-btn principal" id="plNovo" style="flex:0 0 auto">+ Novo item</button>` : ''}
     </div>
-    <div class="os-cards" ${['veiculos', 'modelos'].includes(_pl.vista) ? 'hidden' : ''}>${cards.map((c) =>
+    <div class="os-cards" ${_pl.vista !== 'servicos' ? 'style="display:none"' : ''}>${cards.map((c) =>
       `<button class="os-card ${_pl.filtro === c.id ? 'ativo' : ''}" data-f="${c.id}"><div class="n">${c.n}</div><div class="r">${esc(c.r)}</div></button>`).join('')}</div>
-    <div class="cr-filtros" ${_pl.vista === 'modelos' ? 'hidden' : ''}>
-      <div class="cr-campo"><label>${_pl.vista === 'veiculos' ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
+    <div class="cr-filtros" ${_pl.vista === 'modelos' ? 'style="display:none"' : ''}>
+      <div class="cr-campo"><label>${['veiculos', 'lista'].includes(_pl.vista) ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
     </div>
     <div id="plCorpo"></div>`;
   document.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { _pl.filtro = b.dataset.f; _plDesenhar(); }));
@@ -139,6 +146,7 @@ function _plFiltrados(todasSituacoes = false) {
 }
 
 function _plCorpo() {
+  if (_pl.vista === 'lista') return _plFrota();
   if (_pl.vista === 'calendario') return _plCalendario();
   if (_pl.vista === 'veiculos') return _plVeiculos();
   if (_pl.vista === 'modelos') return _plModelos();
@@ -207,48 +215,73 @@ function _plIrParaOs(id) {
 
 // ---------------- Calendário ----------------
 
+const _PL_CAT = { maquina: 'Máquina (horas)', caminhao: 'Caminhão (KM)', leve: 'Leve (KM)', embarcacao: 'Embarcação', outro: 'Outro' };
+
+/** Agendamentos de retorno ativos (null quando falta o SQL 010). */
+function _plAgendamentos() {
+  return (_pl.dados.agendamentos || []).filter((a) => a.status === 'agendado');
+}
+
 function _plCalendario() {
   const el = document.getElementById('plCorpo');
   const hoje = _pl.dados.hoje;
   const [ano, mes] = _pl.mes.split('-').map(Number);
   const primeiro = new Date(Date.UTC(ano, mes - 1, 1));
   const inicio = new Date(primeiro.getTime() - primeiro.getUTCDay() * 86400000);
-  const lista = _plFiltrados(true); // o calendário mostra tudo (os cartões filtram só a lista)
+  const lista = _plFiltrados(true); // o calendário mostra tudo (os cartões filtram só a lista de serviços)
+  const b = _pl.busca.trim().toLowerCase();
   const atrasados = lista.filter((i) => i.situacao === 'vencido');
   const semData = lista.filter((i) => !i.previsto && i.situacao !== 'sem_base' && (i.intervalo_horas || i.intervalo_km));
-  // Um evento por veículo e dia (a revisão), com a lista de serviços.
+  // Eventos por dia: parada (vencimento), cotar peças (aviso antes) e retorno da operação (agendado).
   const porDia = {};
+  const grupo = (dia, placa, tipo) => ((porDia[dia] ||= {})[`${tipo}|${placa}`] ||= { placa, dia, tipo, itens: [], situacao: 'em_dia' });
   for (const i of lista) {
-    if (!i.previsto) continue;
-    const dia = i.previsto < hoje ? hoje : i.previsto; // vencidos aparecem hoje
-    const grupo = ((porDia[dia] ||= {})[i.placa] ||= { placa: i.placa, dia, itens: [], situacao: 'em_dia' });
-    grupo.itens.push(i);
-    if (_PL_ORDEM[i.situacao] < _PL_ORDEM[grupo.situacao]) grupo.situacao = i.situacao;
+    if (i.previsto) {
+      const g = grupo(i.previsto < hoje ? hoje : i.previsto, i.placa, 'parada');
+      g.itens.push(i);
+      if (_PL_ORDEM[i.situacao] < _PL_ORDEM[g.situacao]) g.situacao = i.situacao;
+    }
+    if (i.cotar && i.cotar >= hoje && i.situacao === 'em_dia') grupo(i.cotar, i.placa, 'cotar').itens.push(i);
+  }
+  for (const a of _plAgendamentos()) {
+    if (b && !a.placa.toLowerCase().includes(b)) continue;
+    const g = grupo(a.data, a.placa, 'retorno');
+    g.agendamento = a;
+    g.itens = _plItensDoRetorno(a);
   }
   const nomeMes = primeiro.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const diasNoMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
   const celulas = Math.ceil((primeiro.getUTCDay() + diasNoMes) / 7) * 7;
+  const ordemTipo = { retorno: 0, parada: 1, cotar: 2 };
+  const rotulo = (g) => g.tipo === 'retorno' ? `↩ ${g.placa} · retorno${g.agendamento.os_id ? ' (OS)' : ''}`
+    : g.tipo === 'cotar' ? `🛒 ${g.placa} · cotar ${g.itens.length}`
+      : `${g.placa} · ${g.itens.length === 1 ? g.itens[0].servico : `${g.itens.length} serviços`}`;
   let html = '';
   for (let k = 0; k < celulas; k++) {
     const d = new Date(inicio.getTime() + k * 86400000);
     const iso = d.toISOString().slice(0, 10);
-    const evs = Object.values(porDia[iso] || {}).sort((a, b) => _PL_ORDEM[a.situacao] - _PL_ORDEM[b.situacao] || a.placa.localeCompare(b.placa));
+    const evs = Object.entries(porDia[iso] || {}).sort(([, x], [, y]) => ordemTipo[x.tipo] - ordemTipo[y.tipo] || _PL_ORDEM[x.situacao] - _PL_ORDEM[y.situacao] || x.placa.localeCompare(y.placa));
     html += `<div class="pl-dia ${d.getUTCMonth() !== mes - 1 ? 'fora' : ''} ${iso === hoje ? 'hoje' : ''}">
-      <div class="d">${d.getUTCDate()}</div>
-      ${evs.slice(0, 4).map((g) => `<button type="button" class="pl-ev ${g.situacao}" data-dia="${esc(`${iso}|${g.placa}`)}"
-        title="${esc(g.itens.map((i) => i.servico).join('\n'))}">${esc(g.placa)} · ${g.itens.length === 1 ? esc(g.itens[0].servico) : `${g.itens.length} serviços`}</button>`).join('')}
-      ${evs.length > 4 ? `<span class="sub">+${evs.length - 4}</span>` : ''}
+      <div class="d">${d.getUTCDate()}${evs.length > 1 ? ` <span class="sub">· ${evs.length}</span>` : ''}</div>
+      ${evs.slice(0, 5).map(([chave, g]) => `<button type="button" class="pl-ev ${g.tipo === 'parada' ? g.situacao : g.tipo}" data-dia="${esc(`${iso}|${chave}`)}"
+        title="${esc(g.itens.map((i) => i.servico).join('\n') || g.agendamento?.obs || '')}">${esc(rotulo(g))}</button>`).join('')}
+      ${evs.length > 5 ? `<span class="sub">+${evs.length - 5}</span>` : ''}
     </div>`;
   }
+  const pode = _pl.dados.podeGerir;
   el.innerHTML = `
     ${atrasados.length ? `<div class="pl-atras"><b>${atrasados.length} vencida(s)</b> aparecem no dia de hoje.</div>` : ''}
-    ${semData.length ? `<div class="cr-ajuda" style="margin-bottom:.6rem">${semData.length} serviço(s) por horas/KM sem data prevista: falta a média de uso por dia do veículo (aba “Horímetro e KM”).</div>` : ''}
+    ${semData.length ? `<div class="cr-ajuda" style="margin-bottom:.6rem">${semData.length} serviço(s) por horas/KM sem data prevista: falta o horímetro/KM atual ou a média por dia (aba “Horímetro e KM”).</div>` : ''}
+    ${_pl.dados.agendamentos === null ? '<div class="cr-ajuda" style="margin-bottom:.6rem">Agendamento de retorno indisponível: falta aplicar o SQL 010 no banco.</div>' : ''}
     <div class="pl-calnav">
       <button class="cr-btn peq" id="plAnt">‹</button><b>${esc(nomeMes)}</b><button class="cr-btn peq" id="plProx">›</button>
       <button class="cr-btn peq" id="plHoje">Hoje</button>
-      <span class="cr-ajuda">Horas e KM viram data pela média de uso por dia (informada ou dos últimos 60 dias). Clique num veículo para ver a revisão.</span>
+      ${pode && _pl.dados.agendamentos !== null ? '<button class="cr-btn peq" id="plAgendarCal">+ Agendar retorno da operação</button>' : ''}
+      <span class="pl-legenda"><i class="pl-ev retorno"></i>retorno agendado <i class="pl-ev em_dia"></i>parada prevista <i class="pl-ev proximo"></i>próxima <i class="pl-ev vencido"></i>vencida <i class="pl-ev cotar"></i>cotar e comprar (50 h antes)</span>
     </div>
+    <div id="plAgCal"></div>
     <div class="pl-cal">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => `<div class="cab">${d}</div>`).join('')}${html}</div>
+    <p class="cr-ajuda">Máquinas: a data vem do horímetro atual + horas por dia (padrão 8 h). Caminhões e leves: do KM atual + KM por dia, ou do retorno agendado. Clique num evento para ver a revisão.</p>
     <div id="plDiaDet"></div>`;
   const mover = (n) => {
     const d = new Date(Date.UTC(ano, mes - 1 + n, 1));
@@ -258,15 +291,21 @@ function _plCalendario() {
   document.getElementById('plAnt').addEventListener('click', () => mover(-1));
   document.getElementById('plProx').addEventListener('click', () => mover(1));
   document.getElementById('plHoje').addEventListener('click', () => { _pl.mes = hoje.slice(0, 7); _plCalendario(); });
-  el.querySelectorAll('[data-dia]').forEach((b) => b.addEventListener('click', () => {
-    _pl.diaAberto = b.dataset.dia;
-    const [dia, placa] = b.dataset.dia.split('|');
-    _plRevisao(porDia[dia]?.[placa]);
-  }));
-  if (_pl.diaAberto) {
-    const [dia, placa] = _pl.diaAberto.split('|');
-    if (porDia[dia]?.[placa]) _plRevisao(porDia[dia][placa]);
-  }
+  document.getElementById('plAgendarCal')?.addEventListener('click', () => _plAgendarForm(null, document.getElementById('plAgCal')));
+  const abrir = (chave) => {
+    const [dia, ...resto] = chave.split('|');
+    const g = porDia[dia]?.[resto.join('|')];
+    if (g) _plRevisao(g);
+  };
+  el.querySelectorAll('[data-dia]').forEach((bt) => bt.addEventListener('click', () => { _pl.diaAberto = bt.dataset.dia; abrir(bt.dataset.dia); }));
+  if (_pl.diaAberto) abrir(_pl.diaAberto);
+}
+
+/** Serviços a fazer num retorno: vencidos, próximos e os que vencem até 60 dias depois do retorno. */
+function _plItensDoRetorno(a) {
+  const limite = new Date(Date.parse(`${a.data}T12:00:00Z`) + 60 * 86400000).toISOString().slice(0, 10);
+  return _pl.dados.itens.filter((i) => i.placa === a.placa && i.ativo !== false
+    && (['vencido', 'proximo'].includes(i.situacao) || (i.previsto && i.previsto <= limite)));
 }
 
 /** Detalhe de uma revisão (um veículo num dia): serviços, OS única e "feito". */
@@ -274,34 +313,42 @@ function _plRevisao(g) {
   const el = document.getElementById('plDiaDet');
   if (!el || !g) return;
   const pode = _pl.dados.podeGerir;
+  const ag = g.agendamento || null;
   const livres = g.itens.filter((i) => !i.os_aberta_id);
-  const osAbertas = [...new Set(g.itens.map((i) => i.os_aberta_id).filter(Boolean))];
-  const u = g.itens[0]?.uso || {};
+  const osAbertas = [...new Set([...g.itens.map((i) => i.os_aberta_id), ag?.os_id].filter(Boolean))];
+  const u = _pl.dados.frota?.find((v) => v.placa === g.placa)?.uso || g.itens[0]?.uso || {};
+  const titulo = ag ? `retorno da operação em ${_crBr(g.dia)}` : g.tipo === 'cotar' ? `cotar e comprar a partir de ${_crBr(g.dia)}` : `parada prevista ${_crBr(g.dia)}`;
+  const modelo = _pl.dados.frota?.find((v) => v.placa === g.placa)?.modelo || g.itens[0]?.veiculo?.modelo || '';
   el.innerHTML = `
     <div class="cr-form" style="margin-top:1rem;max-width:none">
-      <div class="os-topo" style="margin:0 0 .5rem"><h3 style="margin:0">${esc(g.placa)} · previsto ${_crBr(g.dia)}</h3>
-        <span class="sub">${esc(g.itens[0]?.veiculo?.modelo || '')}${u.horimetro != null ? ` · horímetro ${Number(u.horimetro).toLocaleString('pt-BR')} h` : ''}${u.km != null && u.kmFonte !== 'cadastro' ? ` · KM ${Number(u.km).toLocaleString('pt-BR')}` : ''}</span>
+      <div class="os-topo" style="margin:0 0 .5rem"><h3 style="margin:0">${esc(g.placa)} · ${esc(titulo)}</h3>
+        <span class="sub">${esc(modelo)}${u.horimetro != null ? ` · horímetro ${Number(u.horimetro).toLocaleString('pt-BR')} h` : ''}${u.km != null && u.kmFonte !== 'cadastro' ? ` · KM ${Number(u.km).toLocaleString('pt-BR')}` : ''}</span>
         <span style="flex:1"></span><button class="cr-btn peq" id="plDetFechar">Fechar</button></div>
-      <table class="cr-tabela"><thead><tr>${pode ? '<th><input type="checkbox" id="plDetTodos" checked></th>' : ''}<th>Serviço</th><th>Situação</th></tr></thead><tbody>
+      ${ag?.obs ? `<p class="cr-ajuda" style="margin-top:0">${esc(ag.obs)}</p>` : ''}
+      ${g.tipo === 'cotar' ? '<p class="cr-ajuda" style="margin-top:0">Faltam cerca de 50 h (ou o aviso de KM) para estes serviços vencerem: hora de cotar e comprar os itens.</p>' : ''}
+      ${g.itens.length ? `<table class="cr-tabela"><thead><tr>${pode ? '<th><input type="checkbox" id="plDetTodos" checked></th>' : ''}<th>Serviço</th><th>Vence</th><th>Situação</th></tr></thead><tbody>
         ${g.itens.map((i) => `<tr>${pode ? `<td><input type="checkbox" class="plDetIt" value="${i.id}" checked></td>` : ''}
           <td>${esc(i.servico)}${i.unico ? ' <span class="cr-chip os-chip-info">só uma vez</span>' : ''}${i.obs ? `<div class="sub">${esc(i.obs)}</div>` : ''}
             ${i.checklist?.length ? `<div class="sub">${i.checklist.map(esc).join(' · ')}</div>` : ''}</td>
+          <td>${i.previsto ? _crBr(i.previsto) : '—'}<div class="sub">${esc((i.gatilhos || []).filter((x) => !x.semBase).map((x) => x.texto).join(' ou '))}</div></td>
           <td><span class="cr-chip ${(_PL_SIT[i.situacao] || {}).classe || ''}">${esc((_PL_SIT[i.situacao] || {}).rotulo || i.situacao)}</span>${i.os_aberta_id ? '<div class="sub">OS aberta</div>' : ''}</td></tr>`).join('')}
-      </tbody></table>
+      </tbody></table>` : `<div class="cr-ajuda">Nenhum serviço do plano vence perto desta data${ag ? '. Dá para abrir a OS pela aba Ordens de serviço, ou cadastrar a manutenção no plano.' : '.'}</div>`}
       ${pode ? `
       <div class="cr-botoes" style="flex-wrap:wrap">
-        ${livres.length ? '<button class="cr-btn principal" id="plDetOs">Gerar uma OS com os marcados</button>' : ''}
-        ${osAbertas.map((id) => `<button class="cr-btn" data-veros="${id}">Ver OS aberta</button>`).join('')}
+        ${livres.length ? '<button class="cr-btn principal" id="plDetOs" style="flex:0 0 auto">Gerar uma OS com os marcados</button>' : ''}
+        ${osAbertas.map((id) => `<button class="cr-btn" data-veros="${id}">Ver OS</button>`).join('')}
+        ${ag ? `<button class="cr-btn" id="plAgMudar">Mudar a data</button><button class="cr-btn" id="plAgFeito">Retorno feito</button><button class="cr-btn" id="plAgCancelar">Cancelar agendamento</button>` : ''}
       </div>
-      <div class="cr-grade" style="margin-top:.6rem">
+      ${g.itens.length ? `<div class="cr-grade" style="margin-top:.6rem">
         <div class="cr-campo"><label>Feito em</label><input id="plDetData" type="date" max="${esc(_pl.dados.hoje)}" value="${esc(_pl.dados.hoje)}"></div>
         <div class="cr-campo"><label>Horímetro</label><input id="plDetH" inputmode="decimal" value="${esc(u.horimetro ?? '')}"></div>
         <div class="cr-campo"><label>KM</label><input id="plDetKm" type="number" min="0" inputmode="numeric" value="${esc(u.kmFonte !== 'cadastro' ? (u.km ?? '') : '')}"></div>
         <div class="cr-campo" style="align-self:end"><button class="cr-btn" id="plDetFeito" title="Para revisão feita sem OS no sistema">Registrar marcados como feitos</button></div>
-      </div>
+      </div>` : ''}
       <div id="plDetMsg"></div>` : ''}
     </div>`;
   const marcados = () => [...el.querySelectorAll('.plDetIt')].filter((c) => c.checked).map((c) => Number(c.value));
+  const post = (rota, corpo) => api(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
   document.getElementById('plDetFechar').addEventListener('click', () => { _pl.diaAberto = null; el.innerHTML = ''; });
   document.getElementById('plDetTodos')?.addEventListener('change', (e) => el.querySelectorAll('.plDetIt').forEach((c) => { c.checked = e.target.checked; }));
   el.querySelectorAll('[data-veros]').forEach((b) => b.addEventListener('click', () => _plIrParaOs(Number(b.dataset.veros))));
@@ -311,7 +358,7 @@ function _plRevisao(g) {
     if (!confirm(`Abrir uma OS preventiva para ${g.placa} com ${ids.length} serviço(s)?`)) return;
     e.target.disabled = true;
     try {
-      const r = await api('/plano/gerar-os-lote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      const r = await post('/plano/gerar-os-lote', { ids, agendamento_id: ag?.id || null });
       _plIrParaOs(r.os.id);
     } catch (err) { alert(err.message); e.target.disabled = false; }
   });
@@ -325,7 +372,149 @@ function _plRevisao(g) {
       horimetro: document.getElementById('plDetH').value, km: document.getElementById('plDetKm').value,
     }, e.target, document.getElementById('plDetMsg'));
   });
+  const mudarAg = async (corpo, botao) => {
+    botao.disabled = true;
+    try { await post(`/plano/agendamentos/${ag.id}`, corpo); _pl.diaAberto = null; await renderPlano(); } catch (err) { alert(err.message); botao.disabled = false; }
+  };
+  document.getElementById('plAgMudar')?.addEventListener('click', (e) => {
+    const nova = prompt('Nova data do retorno (dd/mm/aaaa):', _crBr(ag.data));
+    if (!nova) return;
+    const m = nova.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) return alert('Use o formato dd/mm/aaaa.');
+    mudarAg({ data: `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` }, e.target);
+  });
+  document.getElementById('plAgFeito')?.addEventListener('click', (e) => { if (confirm('Dar este retorno como feito?')) mudarAg({ status: 'feito' }, e.target); });
+  document.getElementById('plAgCancelar')?.addEventListener('click', (e) => { if (confirm('Cancelar este agendamento?')) mudarAg({ status: 'cancelado' }, e.target); });
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/** Formulário de agendamento do retorno da operação (placa fixa ou escolhida). */
+function _plAgendarForm(placa, alvo) {
+  if (!alvo) return;
+  if (alvo.dataset.aberto === '1') { alvo.innerHTML = ''; alvo.dataset.aberto = ''; return; }
+  alvo.dataset.aberto = '1';
+  const veics = (_pl.dados.frota || []).filter((v) => v.categoria !== 'outro' || v.placa === placa);
+  alvo.innerHTML = `
+    <form class="cr-grade plAgF" novalidate style="margin:.4rem 0 .8rem">
+      ${placa ? `<input type="hidden" name="placa" value="${esc(placa)}">` : `
+      <div class="cr-campo"><label>Veículo</label><input name="placa" list="plAgPlacas" placeholder="Placa" maxlength="20">
+        <datalist id="plAgPlacas">${veics.map((v) => `<option value="${esc(v.placa)}">${esc(`${v.modelo} · ${_PL_CAT[v.categoria] || ''}`)}</option>`).join('')}</datalist></div>`}
+      <div class="cr-campo"><label>Dia que volta da operação${placa ? ` (${esc(placa)})` : ''}</label><input name="data" type="date" min="${esc(_pl.dados.hoje)}"></div>
+      <div class="cr-campo"><label>Observação</label><input name="obs" maxlength="300" placeholder="Ex.: volta de Juruti para a base"></div>
+      <div class="cr-campo" style="align-self:end"><button class="cr-btn principal" type="submit" style="flex:0 0 auto">Agendar</button></div>
+      <div class="cr-campo cheio plAgMsg"></div>
+    </form>`;
+  const f = alvo.querySelector('form');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries());
+    const msg = f.querySelector('.plAgMsg');
+    if (!d.placa || !d.data) { msg.innerHTML = '<div class="cr-msg erro">Informe o veículo e a data.</div>'; return; }
+    const bt = f.querySelector('button'); bt.disabled = true;
+    try {
+      await api('/plano/agendar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+      _pl.mes = d.data.slice(0, 7);
+      await renderPlano();
+    } catch (err) { msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`; bt.disabled = false; }
+  });
+}
+
+// ---------------- Lista: status de cada veículo da frota ----------------
+
+const _PL_STATUS_V = {
+  vencida:   { rotulo: 'Vencida',               classe: 'cr-chip-erro' },
+  proxima:   { rotulo: 'Próxima (cotar)',       classe: 'cr-chip-aviso' },
+  agendada:  { rotulo: 'Agendada',              classe: 'cr-chip-ok' },
+  sem_data:  { rotulo: 'Falta horímetro/KM',    classe: 'os-chip-info' },
+  sem_plano: { rotulo: 'Sem preventiva',        classe: '' },
+};
+const _PL_STATUS_ORDEM = { vencida: 0, proxima: 1, agendada: 2, sem_data: 3, sem_plano: 4 };
+
+function _plStatusFrota() {
+  const hoje = _pl.dados.hoje;
+  const porPlaca = {};
+  for (const i of _pl.dados.itens) if (i.ativo !== false) (porPlaca[i.placa] ||= []).push(i);
+  const ags = {};
+  for (const a of _plAgendamentos()) if (a.data >= hoje && (!ags[a.placa] || a.data < ags[a.placa].data)) ags[a.placa] = a;
+  const trinta = new Date(Date.parse(`${hoje}T12:00:00Z`) - 30 * 86400000).toISOString().slice(0, 10);
+  return (_pl.dados.frota || []).map((v) => {
+    const its = porPlaca[v.placa] || [];
+    const ag = ags[v.placa] || null;
+    let status = 'sem_plano';
+    if (its.some((i) => i.situacao === 'vencido')) status = 'vencida';
+    else if (its.some((i) => i.situacao === 'proximo')) status = 'proxima';
+    else if (ag || its.some((i) => i.previsto)) status = 'agendada';
+    else if (its.length) status = 'sem_data';
+    const prox = _plProxRevisao(v.placa);
+    const cotar = its.map((i) => i.cotar).filter((d) => d && d >= hoje).sort()[0] || null;
+    return { ...v, itens: its, ag, status, prox, cotar, feita: !!(v.ultimaFeita && v.ultimaFeita >= trinta) };
+  });
+}
+
+function _plFrota() {
+  const el = document.getElementById('plCorpo');
+  const todos = _plStatusFrota();
+  const b = _pl.busca.trim().toLowerCase();
+  const daCat = todos.filter((v) => !_pl.categoria || (_pl.categoria === 'outro' ? ['outro', 'embarcacao'].includes(v.categoria) : v.categoria === _pl.categoria));
+  const conta = (s) => daCat.filter((v) => (s === 'feita' ? v.feita : v.status === s)).length;
+  const filtros = [
+    { id: '', r: 'Todos', n: daCat.length }, { id: 'vencida', r: 'Vencidas', n: conta('vencida') },
+    { id: 'proxima', r: 'Próximas (cotar)', n: conta('proxima') }, { id: 'agendada', r: 'Agendadas', n: conta('agendada') },
+    { id: 'feita', r: 'Feitas (30 dias)', n: conta('feita') }, { id: 'sem_data', r: 'Falta horímetro/KM', n: conta('sem_data') },
+    { id: 'sem_plano', r: 'Sem preventiva', n: conta('sem_plano') },
+  ];
+  const lista = daCat
+    .filter((v) => !_pl.status || (_pl.status === 'feita' ? v.feita : v.status === _pl.status))
+    .filter((v) => !b || `${v.placa} ${v.modelo} ${v.tipo}`.toLowerCase().includes(b))
+    .sort((x, y) => _PL_STATUS_ORDEM[x.status] - _PL_STATUS_ORDEM[y.status] || String(x.prox?.dia || x.ag?.data || '9').localeCompare(String(y.prox?.dia || y.ag?.data || '9')) || x.placa.localeCompare(y.placa));
+  const pode = _pl.dados.podeGerir;
+  const atual = (v) => {
+    const u = v.uso || {};
+    if (v.categoria === 'maquina') return u.horimetro != null ? `${_plNum(u.horimetro, 1)} h<div class="sub">${_crBr(u.horimetroData)} · ${_plNum(u.horasDia, 1)} h/dia${u.horasDiaFonte === 'padrao' ? ' (padrão)' : ''}</div>` : '<span class="sub">sem horímetro</span>';
+    return u.km != null && u.kmFonte !== 'cadastro' ? `${_plNum(u.km)} km<div class="sub">${_crBr(u.kmData)}${u.kmDia ? ` · ${_plNum(u.kmDia)} km/dia` : ''}</div>` : '<span class="sub">sem KM</span>';
+  };
+  el.innerHTML = `
+    <div class="cr-filtros" style="align-items:center;gap:.4rem;flex-wrap:wrap">
+      ${filtros.map((f) => `<button class="cr-btn peq ${_pl.status === f.id ? 'principal' : ''}" style="flex:0 0 auto" data-st="${f.id}">${esc(f.r)} <b>${f.n}</b></button>`).join('')}
+      <select id="plCat" style="min-height:34px;max-width:200px;margin-left:auto">
+        <option value="">Todas as categorias</option>
+        ${['maquina', 'caminhao', 'leve', 'outro'].map((c) => `<option value="${c}" ${_pl.categoria === c ? 'selected' : ''}>${esc(_PL_CAT[c])}</option>`).join('')}
+      </select>
+    </div>
+    ${lista.length ? `<div class="tabela-wrap"><table class="cr-tabela">
+      <thead><tr><th>Veículo</th><th>Atual</th><th>Próxima parada</th><th>Retorno agendado</th><th>Última feita</th><th>Status</th><th></th></tr></thead>
+      <tbody>${lista.map((v) => {
+        const s = _PL_STATUS_V[v.status];
+        const prox = v.prox ? `<b>${_crBr(v.prox.dia)}</b>${v.prox.marco ? ` · ${esc(v.prox.marco)}` : ''}<div class="sub">${v.prox.kit.length} serviço(s)${v.cotar ? ` · cotar a partir de ${_crBr(v.cotar)}` : ''}</div>`
+          : v.itens.length ? `<span class="sub">${v.itens.length} serviço(s) sem data</span>` : '—';
+        return `<tr>
+          <td><b>${esc(v.placa)}</b><div class="sub">${esc(v.modelo)} · ${esc(_PL_CAT[v.categoria] || v.tipo)}</div></td>
+          <td>${atual(v)}</td>
+          <td>${prox}</td>
+          <td>${v.ag ? `<b>${_crBr(v.ag.data)}</b>${v.ag.obs ? `<div class="sub">${esc(v.ag.obs)}</div>` : ''}` : '—'}</td>
+          <td>${v.ultimaFeita ? _crBr(v.ultimaFeita) : '—'}${v.feita ? ' <span class="cr-chip cr-chip-ok">feita</span>' : ''}</td>
+          <td><span class="cr-chip ${s.classe}">${esc(s.rotulo)}</span></td>
+          <td><div class="cr-acoes">
+            ${v.itens.length ? `<button class="cr-btn peq" data-servs="${esc(v.placa)}">Serviços</button>` : ''}
+            ${v.prox ? `<button class="cr-btn peq" data-kit="${esc(`${v.prox.dia}|parada|${v.placa}`)}">Ver o kit</button>` : ''}
+            <button class="cr-btn peq" data-uso="${esc(v.placa)}">${v.categoria === 'maquina' ? 'Horímetro' : 'KM'}</button>
+            ${pode && _pl.dados.agendamentos !== null ? `<button class="cr-btn peq" data-agendar="${esc(v.placa)}">Agendar retorno</button>` : ''}
+          </div></td>
+        </tr><tr class="plUsoForm" data-form="${esc(v.placa)}" hidden><td colspan="7"></td></tr>`;
+      }).join('')}</tbody></table></div>`
+    : '<div class="cr-vazio">Nenhum veículo com esse filtro.</div>'}`;
+  el.querySelectorAll('[data-st]').forEach((bt) => bt.addEventListener('click', () => { _pl.status = bt.dataset.st; _plFrota(); }));
+  document.getElementById('plCat').addEventListener('change', (e) => { _pl.categoria = e.target.value; _plFrota(); });
+  el.querySelectorAll('[data-servs]').forEach((bt) => bt.addEventListener('click', () => { _pl.busca = bt.dataset.servs; _pl.filtro = ''; _pl.vista = 'servicos'; _plDesenhar(); }));
+  el.querySelectorAll('[data-kit]').forEach((bt) => bt.addEventListener('click', () => {
+    _pl.diaAberto = bt.dataset.kit; _pl.mes = bt.dataset.kit.slice(0, 7); _pl.vista = 'calendario'; _plDesenhar();
+  }));
+  el.querySelectorAll('[data-uso]').forEach((bt) => bt.addEventListener('click', () => _plUsoForm(bt.dataset.uso)));
+  el.querySelectorAll('[data-agendar]').forEach((bt) => bt.addEventListener('click', () => {
+    const linha = el.querySelector(`[data-form="${CSS.escape(bt.dataset.agendar)}"]`);
+    linha.hidden = false;
+    _plAgendarForm(bt.dataset.agendar, linha.firstElementChild);
+  }));
 }
 
 // ---------------- Formulários ----------------
@@ -518,8 +707,9 @@ async function _plVeiculos(recarregar = false) {
   const lista = _pl.uso.veiculos
     .filter((v) => !_pl.soPlano || v.itens > 0 || b)
     .filter((v) => !b || `${v.placa} ${v.modelo} ${v.tipo}`.toLowerCase().includes(b));
-  const media = (inf, calc, un) => inf != null
+  const media = (inf, calc, un, padrao) => inf != null
     ? `<b>${_plNum(inf, 1)} ${un}</b><div class="sub">informada${calc != null ? ` · calculada ${_plNum(calc, 1)}` : ''}</div>`
+    : padrao ? `${_plNum(padrao, 1)} ${un}<div class="sub">padrão das máquinas</div>`
     : calc != null ? `${_plNum(calc, 1)} ${un}<div class="sub">calculada (60 dias)</div>` : '<span class="sub">sem média</span>';
   const leitura = (val, data, fonte, un) => val == null ? '—'
     : `${_plNum(val, 1)} ${un}<div class="sub">${esc(_PL_FONTE[fonte] || '')}${data ? ` · ${_crBr(data)}` : ''}</div>`;
@@ -534,7 +724,7 @@ async function _plVeiculos(recarregar = false) {
         return `<tr>
           <td><b>${esc(v.placa)}</b><div class="sub">${esc([v.modelo, v.tipo].filter(Boolean).join(' · '))}</div></td>
           <td>${leitura(u.horimetro, u.horimetroData, u.horimetroFonte, 'h')}</td>
-          <td>${media(u.horasDiaInformado, u.horasDiaCalc, 'h')}</td>
+          <td>${media(u.horasDiaInformado, u.horasDiaCalc, 'h', u.horasDiaFonte === 'padrao' ? u.horasDia : null)}</td>
           <td>${u.kmFonte === 'cadastro' ? `<span class="sub">${_plNum(u.km)} (cadastro)</span>` : leitura(u.km, u.kmData, u.kmFonte, 'km')}</td>
           <td>${media(u.kmDiaInformado, u.kmDiaCalc, 'km')}</td>
           <td>${_plProxRevisaoHtml(v.placa, v.itens)}</td>
@@ -570,26 +760,33 @@ function _plProxRevisaoHtml(placa, qtdItens) {
   const venc = r.kit.some((i) => i.situacao === 'vencido');
   return `<b style="${venc ? 'color:var(--alerta)' : ''}">${_crBr(r.dia)}</b>${r.marco ? ` · ${esc(r.marco)}` : ''}
     <div class="sub">${r.kit.length} serviço(s)${venc ? ' · vencida' : ''}</div>
-    <button class="cr-btn peq" data-kit="${esc(`${r.dia}|${placa}`)}" title="${esc(r.kit.map((i) => i.servico).join('\n'))}">Ver o kit</button>`;
+    <button class="cr-btn peq" data-kit="${esc(`${r.dia}|parada|${placa}`)}" title="${esc(r.kit.map((i) => i.servico).join('\n'))}">Ver o kit</button>`;
 }
 
 function _plUsoForm(placa) {
-  const v = _pl.uso.veiculos.find((x) => x.placa === placa);
+  const v = (_pl.uso?.veiculos || []).find((x) => x.placa === placa) || (_pl.dados.frota || []).find((x) => x.placa === placa);
   const u = v?.uso || {};
   const linha = document.querySelector(`[data-form="${CSS.escape(placa)}"]`);
   if (!linha) return;
-  if (!linha.hidden) { linha.hidden = true; return; }
-  const gestor = _pl.uso.podeGerir;
+  if (!linha.hidden && linha.querySelector('.plUsoF')) { linha.hidden = true; return; }
+  const gestor = _pl.dados.podeGerir;
+  const hoje = _pl.dados.hoje;
+  const semBase = _pl.dados.itens.filter((i) => i.placa === placa && i.ativo !== false
+    && ((i.intervalo_horas && i.ultimo_horimetro == null) || (i.intervalo_km && i.ultimo_km == null))).length;
+  const maquina = (v?.categoria || u.categoria) === 'maquina';
   linha.hidden = false;
   linha.firstElementChild.innerHTML = `
     <form class="cr-grade plUsoF" novalidate>
-      <div class="cr-campo"><label>Data da leitura</label><input name="data" type="date" max="${esc(_pl.uso.hoje)}" value="${esc(_pl.uso.hoje)}"></div>
+      <div class="cr-campo"><label>Data da leitura</label><input name="data" type="date" max="${esc(hoje)}" value="${esc(hoje)}"></div>
       <div class="cr-campo"><label>Horímetro (h)</label><input name="horimetro" inputmode="decimal" placeholder="${esc(u.horimetro ?? 'Ex.: 435')}"></div>
       <div class="cr-campo"><label>KM</label><input name="km" type="number" min="0" inputmode="numeric" placeholder="${esc(u.kmFonte !== 'cadastro' ? (u.km ?? '') : '')}"></div>
       ${gestor ? `
-      <div class="cr-campo"><label>Média: horas por dia</label><input name="horas_dia" inputmode="decimal" value="${esc(u.horasDiaInformado ?? '')}" placeholder="${esc(u.horasDiaCalc ?? 'Ex.: 8')}"></div>
+      <div class="cr-campo"><label>Média: horas por dia${maquina ? ' (vazio = 8 h)' : ''}</label><input name="horas_dia" inputmode="decimal" value="${esc(u.horasDiaInformado ?? '')}" placeholder="${esc(maquina ? '8' : (u.horasDiaCalc ?? 'Ex.: 8'))}"></div>
       <div class="cr-campo"><label>Média: KM por dia</label><input name="km_dia" inputmode="decimal" value="${esc(u.kmDiaInformado ?? '')}" placeholder="${esc(u.kmDiaCalc ?? 'Ex.: 120')}"></div>` : ''}
       <div class="cr-campo" style="align-self:end"><button class="cr-btn principal" type="submit">Salvar</button></div>
+      ${semBase ? `<label class="cr-campo cheio cr-ajuda" style="display:flex;gap:.4rem;align-items:center;flex-direction:row">
+        <input type="checkbox" name="aplicar_base" value="1" checked style="width:auto;min-height:0">
+        Usar esta leitura como base dos ${semBase} serviço(s) sem última execução (considera as revisões anteriores em dia; os de “primeiras horas” que já passaram saem do plano)</label>` : ''}
       <div class="cr-campo cheio plUsoMsg"></div>
     </form>`;
   const f = linha.querySelector('form');
@@ -601,12 +798,13 @@ function _plUsoForm(placa) {
     bt.disabled = true; msg.innerHTML = '';
     try {
       const post = (rota, corpo) => api(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
-      if (d.horimetro || d.km) await post('/plano/leitura', { placa, data: d.data, horimetro: d.horimetro, km: d.km });
+      if (d.horimetro || d.km) await post('/plano/leitura', { placa, data: d.data, horimetro: d.horimetro, km: d.km, aplicar_base: !!d.aplicar_base });
       const mudouMedia = gestor && (String(d.horas_dia ?? '') !== String(u.horasDiaInformado ?? '') || String(d.km_dia ?? '') !== String(u.kmDiaInformado ?? ''));
       if (mudouMedia) await post('/plano/media', { placa, horas_dia: d.horas_dia, km_dia: d.km_dia });
       if (!d.horimetro && !d.km && !mudouMedia) { msg.innerHTML = '<div class="cr-msg erro">Informe o horímetro, o KM ou a média.</div>'; bt.disabled = false; return; }
       _pl.dados = await api('/plano'); // recalcula o plano com a nova leitura
-      await _plVeiculos(true);
+      _pl.uso = null;
+      _plCorpo();
     } catch (err) { msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`; bt.disabled = false; }
   });
 }

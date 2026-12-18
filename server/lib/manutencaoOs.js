@@ -431,6 +431,8 @@ export function registrarOs(r, autenticar) {
           await sb(`/rest/v1/frota_plano_itens?id=in.(${ids})&unico=is.true`, { method: 'PATCH', body: { ativo: false } }).catch(() => null);
           await historico(id, req.usuario.email, 'Renovou o plano de manutenção', `${ligados.length} serviço(s)`);
         }
+        // Agendamento de retorno ligado a esta OS fica como feito (antes do SQL 010 não faz nada).
+        await sb(`/rest/v1/frota_agendamentos?os_id=eq.${id}&status=eq.agendado`, { method: 'PATCH', body: { status: 'feito', atualizado_em: new Date().toISOString() } }).catch(() => null);
       } catch (e) { console.warn('[os] plano não renovado:', e?.message || e); }
       delete os.nf_path;
       res.json({ os });
