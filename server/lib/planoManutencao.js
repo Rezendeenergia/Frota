@@ -60,6 +60,31 @@ const diasEntre = (de, ate) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date
 
 // ---------------- Uso atual de cada veículo ----------------
 
+/** Horas por dia usadas para máquinas sem média informada. */
+export const HORAS_DIA_PADRAO = 8;
+/** Quantas horas (máquinas) antes do vencimento a revisão aparece como "cotar e comprar". */
+export const AVISO_HORAS_PADRAO = 50;
+
+/**
+ * Categoria do veículo para o plano:
+ *   maquina  — conta por horímetro (escavadeira, retro, trator, carregadeira, gerador)
+ *   caminhao — conta por KM; manutenção agendada no retorno da operação
+ *   leve     — carro, caminhonete, moto, quadriciclo: KM ou retorno da operação
+ *   embarcacao / outro
+ */
+export function categoriaVeiculo(v = {}) {
+  const tipo = String(v.type || v.tipo || '').toUpperCase().trim();
+  const desc = `${v.brand || ''} ${v.model || v.modelo || ''}`.toUpperCase();
+  const placa = String(v.plate || v.placa || '').toUpperCase();
+  if (['RETROESCAVADEIRA', 'TRATOR', 'ESCAVADEIRA', 'MÁQUINA', 'MAQUINA', 'GERADOR', 'PÁ CARREGADEIRA', 'PA CARREGADEIRA'].includes(tipo)
+    || /ESCAVADEIRA|CARREGADEIRA|TRATOR|RETRO|MOTONIVELADORA|ROLO COMPACT|CAT 320|CAT 416|FARMALL/.test(desc)
+    || /^(PC|PM|PAC|RET|TRAT|TRA)\d/.test(placa)) return 'maquina';
+  if (['CAMINHÃO', 'CAMINHAO'].includes(tipo)) return 'caminhao';
+  if (['4X4', 'PICK UP', 'PICKUP', 'LEVE', 'MOTO', 'QUADRICICLO', 'CARRO'].includes(tipo)) return 'leve';
+  if (['EMBARCAÇÃO', 'EMBARCACAO'].includes(tipo)) return 'embarcacao';
+  return 'outro';
+}
+
 /**
  * KM e horímetro atuais por placa e média de uso por dia.
  *
@@ -79,6 +104,7 @@ export function calcularUso(requests, veiculos, hoje = hojeSantarem(), leituras 
     const p = placaLimpa(v.plate);
     if (!p) continue;
     uso[p] = novo();
+    uso[p].categoria = categoriaVeiculo(v);
     if (Number.isFinite(Number(v.km)) && v.km !== null) { uso[p].km = Number(v.km); uso[p].kmFonte = 'cadastro'; }
   }
   const ponto = (p, dia, km, h, manual) => {
@@ -131,7 +157,11 @@ export function calcularUso(requests, veiculos, hoje = hojeSantarem(), leituras 
     u.kmDiaInformado = m?.km_dia != null ? Number(m.km_dia) : null;
     u.horasDiaInformado = m?.horas_dia != null ? Number(m.horas_dia) : null;
     u.kmDia = u.kmDiaInformado ?? u.kmDiaCalc;
-    u.horasDia = u.horasDiaInformado ?? u.horasDiaCalc;
+    // Máquina: a média informada ou o padrão de 8 h/dia (o horímetro do abastecimento é pouco confiável).
+    if (u.horasDiaInformado != null) { u.horasDia = u.horasDiaInformado; u.horasDiaFonte = 'informada'; }
+    else if (u.categoria === 'maquina') { u.horasDia = HORAS_DIA_PADRAO; u.horasDiaFonte = 'padrao'; }
+    else if (u.horasDiaCalc != null) { u.horasDia = u.horasDiaCalc; u.horasDiaFonte = 'calculada'; }
+    else { u.horasDia = null; u.horasDiaFonte = null; }
     delete u._km; delete u._h;
   }
   return uso;
@@ -176,13 +206,15 @@ export function situacaoItem(item, u = {}, hoje = hojeSantarem()) {
   if (item.intervalo_km) {
     if (item.ultimo_km !== null && item.ultimo_km !== undefined && u.km !== null && u.km !== undefined) {
       const prox = Number(item.ultimo_km) + Number(item.intervalo_km);
-      gat.push({ tipo: 'km', proximo: prox, ...projetar(prox, u.km, u.kmData, u.kmDia, hoje, 0), aviso: item.aviso_km ?? 1000, texto: `${prox.toLocaleString('pt-BR')} km` });
+      const aviso = item.aviso_km ?? 1000;
+      gat.push({ tipo: 'km', proximo: prox, ...projetar(prox, u.km, u.kmData, u.kmDia, hoje, 0), aviso, cotar: projetar(prox - aviso, u.km, u.kmData, u.kmDia, hoje, 0).previsto, texto: `${prox.toLocaleString('pt-BR')} km` });
     } else gat.push({ tipo: 'km', semBase: true, falta: item.ultimo_km == null ? 'ultima' : 'atual' });
   }
   if (item.intervalo_horas) {
     if (item.ultimo_horimetro !== null && item.ultimo_horimetro !== undefined && u.horimetro !== null && u.horimetro !== undefined) {
       const prox = Number(item.ultimo_horimetro) + Number(item.intervalo_horas);
-      gat.push({ tipo: 'horas', proximo: prox, ...projetar(prox, u.horimetro, u.horimetroData, u.horasDia, hoje, 1), aviso: Number(item.aviso_horas ?? 50), texto: `${prox.toLocaleString('pt-BR')} h` });
+      const aviso = Number(item.aviso_horas ?? AVISO_HORAS_PADRAO);
+      gat.push({ tipo: 'horas', proximo: prox, ...projetar(prox, u.horimetro, u.horimetroData, u.horasDia, hoje, 1), aviso, cotar: projetar(prox - aviso, u.horimetro, u.horimetroData, u.horasDia, hoje, 1).previsto, texto: `${prox.toLocaleString('pt-BR')} h` });
     } else gat.push({ tipo: 'horas', semBase: true, falta: item.ultimo_horimetro == null ? 'ultima' : 'atual' });
   }
   const calc = gat.filter((g) => !g.semBase);
@@ -191,7 +223,8 @@ export function situacaoItem(item, u = {}, hoje = hojeSantarem()) {
   else if (calc.some((g) => g.falta <= 0)) situacao = 'vencido';
   else if (calc.some((g) => g.falta <= g.aviso)) situacao = 'proximo';
   const datas = calc.map((g) => g.previsto).filter(Boolean).sort();
-  return { situacao, gatilhos: gat, previsto: datas[0] || null };
+  const cotar = calc.map((g) => g.cotar).filter(Boolean).sort();
+  return { situacao, gatilhos: gat, previsto: datas[0] || null, cotar: cotar[0] || null };
 }
 
 /** Veículos + uso atual (abastecimento, leituras da tela e médias informadas). */
@@ -218,6 +251,8 @@ export async function carregarPlano({ placa = '', incluirInativos = false } = {}
   const info = Object.fromEntries((veiculos || []).map((v) => [placaLimpa(v.plate), { modelo: [v.brand, v.model].filter(Boolean).join(' '), setor: v.sector || '', tipo: v.type || '' }]));
   return {
     hoje,
+    veiculos,
+    uso,
     itens: itens.map((it) => ({ ...it, ...situacaoItem(it, uso[it.placa] || {}, hoje), veiculo: info[it.placa] || null, uso: uso[it.placa] || null })),
   };
 }
@@ -382,10 +417,26 @@ export function registrarPlano(r, autenticar) {
   r.get('/plano', autenticar, async (req, res) => {
     try {
       const dados = await carregarPlano({ placa: placaLimpa(req.query.placa), incluirInativos: req.query.inativos === '1' });
-      const catalogo = await sb('/rest/v1/frota_plano_modelo_itens?select=servico&order=servico.asc&limit=3000').catch(() => []);
+      const hoje = dados.hoje;
+      const [catalogo, agendamentos, feitas] = await Promise.all([
+        sb('/rest/v1/frota_plano_modelo_itens?select=servico&order=servico.asc&limit=3000').catch(() => []),
+        sb(`/rest/v1/frota_agendamentos?select=*&status=neq.cancelado&data=gte.${somarDias(hoje, -60)}&order=data.asc&limit=2000`).catch(() => null), // null = falta o SQL 010
+        sb(`/rest/v1/frota_os?select=placa,data_conclusao&tipo=eq.preventiva&status=eq.concluida&data_conclusao=gte.${somarDias(hoje, -365)}&order=data_conclusao.desc&limit=5000`).catch(() => []),
+      ]);
+      const ultimaFeita = {};
+      // "Feita" = OS preventiva concluída (a última execução dos itens também recebe a base inicial, então não serve aqui).
+      for (const o of feitas || []) if (!ultimaFeita[o.placa] || o.data_conclusao > ultimaFeita[o.placa]) ultimaFeita[o.placa] = o.data_conclusao;
+      const frota = (dados.veiculos || [])
+        .filter((v) => v.plate && String(v.status || '').toLowerCase() !== 'inativo' && String(v.type || '').toUpperCase() !== 'BOMBONA')
+        .map((v) => {
+          const placa = placaLimpa(v.plate);
+          return { placa, modelo: [v.brand, v.model].filter(Boolean).join(' '), tipo: v.type || '', setor: v.sector || '',
+            categoria: categoriaVeiculo(v), uso: dados.uso[placa] || null, ultimaFeita: ultimaFeita[placa] || null };
+        });
+      delete dados.veiculos; delete dados.uso;
       const sugestoes = [...new Set([...SERVICOS_SUGERIDOS, ...(catalogo || []).map((x) => x.servico),
         ...dados.itens.flatMap((i) => (Array.isArray(i.checklist) ? i.checklist : []))])];
-      res.json({ ...dados, servicos: SERVICOS_SUGERIDOS, sugestoes, podeGerir: podeGerir(req.usuario.email) });
+      res.json({ ...dados, frota, agendamentos, servicos: SERVICOS_SUGERIDOS, sugestoes, podeGerir: podeGerir(req.usuario.email) });
     } catch (err) { falha(res, err, 'carregar o plano'); }
   });
 
@@ -560,7 +611,78 @@ function validarModelo(c) {
   return { erros, dados: { nome, tipo_veiculo: texto(c.tipo_veiculo, 60) || null, medida, obs: texto(c.obs, 500) || null }, itens };
 }
 
+/**
+ * Dá base aos serviços do veículo que estão sem última execução, a partir da
+ * leitura informada (considera as revisões anteriores em dia). Serviço "só
+ * uma vez" que já passou sai do plano.
+ */
+export async function aplicarBaseSemExecucao(placa, { horimetro = null, km = null, data = hojeSantarem() } = {}) {
+  const itens = (await sb(`/rest/v1/frota_plano_itens?placa=eq.${q(placa)}&ativo=is.true&select=id,intervalo_horas,intervalo_km,intervalo_dias,ultimo_horimetro,ultimo_km,ultima_data,unico`)) || [];
+  const patches = new Map(); // json do corpo -> ids
+  const add = (corpo, id) => { const k = JSON.stringify(corpo); patches.set(k, [...(patches.get(k) || []), id]); };
+  let atualizados = 0; let retirados = 0;
+  for (const it of itens) {
+    const corpo = {};
+    let sair = false;
+    const passou = (int, v) => int && v !== null && v >= Number(int);
+    if (it.unico && ((passou(it.intervalo_horas, horimetro) && !Number(it.ultimo_horimetro)) || (passou(it.intervalo_km, km) && !Number(it.ultimo_km)))) {
+      add({ ativo: false }, it.id); retirados++; continue; // "primeiras horas" que já passaram
+    }
+    if (it.intervalo_horas && it.ultimo_horimetro == null && horimetro !== null) {
+      const b = baseDoItem(it, { horimetro, hoje: data, base: 'em_dia' });
+      if (!b) sair = true; else corpo.ultimo_horimetro = b.ultimo_horimetro;
+    }
+    if (it.intervalo_km && it.ultimo_km == null && km !== null) {
+      const b = baseDoItem({ ...it, intervalo_horas: null }, { km, hoje: data, base: 'em_dia' });
+      if (!b) sair = true; else corpo.ultimo_km = b.ultimo_km;
+    }
+    if (it.intervalo_dias && !it.ultima_data) corpo.ultima_data = data;
+    if (sair) { add({ ativo: false }, it.id); retirados++; continue; }
+    if (Object.keys(corpo).length) { add(corpo, it.id); atualizados++; }
+  }
+  for (const [k, ids] of patches) {
+    await sb(`/rest/v1/frota_plano_itens?id=in.(${ids.join(',')})`, { method: 'PATCH', body: { ...JSON.parse(k), atualizado_em: new Date().toISOString() } });
+  }
+  return { atualizados, retirados };
+}
+
+function registrarAgendamentos(r, autenticar, gestor, json) {
+  // Agendar a manutenção para o dia em que o veículo volta da operação.
+  r.post('/plano/agendar', autenticar, gestor, json, async (req, res) => {
+    try {
+      const c = req.body || {};
+      const placa = placaLimpa(c.placa);
+      if (!placa) throw erroUso('Escolha o veículo.');
+      const data = dataIso(c.data);
+      if (!data) throw erroUso('Informe a data do retorno.');
+      const [ag] = await sb('/rest/v1/frota_agendamentos?select=id', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: { placa, data, obs: texto(c.obs, 300) || null, criado_por: req.usuario.email },
+      });
+      res.status(201).json({ id: ag.id });
+    } catch (err) {
+      if (/frota_agendamentos/.test(String(err?.message))) return res.status(503).json({ erro: 'Falta aplicar o SQL 010 no banco para agendar.' });
+      falha(res, err, 'agendar');
+    }
+  });
+  // Mudar a data, dar como feito ou cancelar.
+  r.post('/plano/agendamentos/:id', autenticar, gestor, json, async (req, res) => {
+    try {
+      const id = idValido(req.params.id);
+      const c = req.body || {};
+      const corpo = { atualizado_em: new Date().toISOString() };
+      if (c.data !== undefined) { corpo.data = dataIso(c.data); if (!corpo.data) throw erroUso('Data inválida.'); }
+      if (c.status !== undefined) { if (!['agendado', 'feito', 'cancelado'].includes(c.status)) throw erroUso('Situação inválida.'); corpo.status = c.status; }
+      if (c.obs !== undefined) corpo.obs = texto(c.obs, 300) || null;
+      const [ag] = (await sb(`/rest/v1/frota_agendamentos?id=eq.${id}&select=id`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: corpo })) || [];
+      if (!ag) throw erroUso('Agendamento não encontrado.', 404);
+      res.json({ ok: true });
+    } catch (err) { falha(res, err, 'atualizar o agendamento'); }
+  });
+}
+
 function registrarModelosELeituras(r, autenticar, gestor, json) {
+  registrarAgendamentos(r, autenticar, gestor, json);
   // Veículos com KM/horímetro atual, média por dia e quantos itens têm no plano.
   r.get('/plano/uso', autenticar, async (req, res) => {
     try {
@@ -598,7 +720,8 @@ function registrarModelosELeituras(r, autenticar, gestor, json) {
         method: 'POST',
         body: { placa, data, km: km === null ? null : Math.round(km), horimetro: h === null ? null : Math.round(h * 10) / 10, por: req.usuario.email },
       });
-      res.status(201).json({ ok: true });
+      const base = c.aplicar_base ? await aplicarBaseSemExecucao(placa, { horimetro: h, km, data }) : null;
+      res.status(201).json({ ok: true, base });
     } catch (err) { falha(res, err, 'salvar a leitura'); }
   });
 
@@ -718,7 +841,7 @@ function registrarModelosELeituras(r, autenticar, gestor, json) {
             placa: v.placa, servico: mi.servico,
             intervalo_km: mi.intervalo_km, intervalo_horas: mi.intervalo_horas, intervalo_dias: mi.intervalo_dias,
             aviso_km: avisoPadrao(mi.intervalo_km, 100, 1000),
-            aviso_horas: avisoPadrao(Number(mi.intervalo_horas) || 0, 10, 50),
+            aviso_horas: AVISO_HORAS_PADRAO, // 50 h antes: tempo para cotar e comprar
             aviso_dias: avisoPadrao(mi.intervalo_dias, 7, 15),
             ...b, unico: !!mi.unico, modelo_id: id, modelo_item_id: mi.id,
             obs: mi.grupo || null, criado_por: req.usuario.email, atualizado_em: agora,
@@ -778,6 +901,9 @@ function registrarModelosELeituras(r, autenticar, gestor, json) {
         sb(`/rest/v1/frota_plano_itens?id=in.(${livres.map((i) => i.id).join(',')})`, { method: 'PATCH', body: { os_aberta_id: os.id } }),
         sb('/rest/v1/frota_os_historico', { method: 'POST', body: { os_id: os.id, por: req.usuario.email, acao: 'Abriu a OS pelo plano de manutenção', detalhe: `${livres.length} serviço(s)` } }),
         gravarChecklistOs(os.id, livres),
+        Number(req.body?.agendamento_id) > 0
+          ? sb(`/rest/v1/frota_agendamentos?id=eq.${Number(req.body.agendamento_id)}&placa=eq.${q(placa)}`, { method: 'PATCH', body: { os_id: os.id } }).catch(() => null)
+          : null,
       ]);
       res.status(201).json({ os });
     } catch (err) { falha(res, err, 'gerar a OS da revisão'); }
