@@ -18,6 +18,7 @@ import { registrarOs } from './manutencaoOs.js';
 import { registrarIndicadoresGestao } from './indicadoresGestao.js';
 import { registrarPlano } from './planoManutencao.js';
 import { registrarVeiculos } from './veiculos.js';
+import { registrarChecagem } from './checagemDiaria.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
 // ---------------- Supabase (banco Abast) ----------------
@@ -187,6 +188,8 @@ export function criarRouterFrota() {
   registrarIndicadoresGestao(r, autenticar);
   // Aba Veículos: cadastro completo (CRLV e importação do site antigo).
   registrarVeiculos(r, autenticar);
+  // Checagem diária das máquinas (celular pelo QR, sem login; fotos).
+  registrarChecagem(r, autenticar);
   r.use(express.json());
 
   // Verificar sessão atual

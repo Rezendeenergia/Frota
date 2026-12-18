@@ -1,0 +1,358 @@
+// Checagem diária das máquinas (feita pelo operador no celular).
+//
+// Cada máquina tem um QR code colado na cabine. O QR abre /checagem/<código>
+// sem login: o operador informa o nome, o horímetro e marca cada item como OK
+// ou Problema (com foto e observação). O horímetro vira uma leitura do plano
+// de manutenção (frota_leituras), então a data das paradas se acerta sozinha.
+//
+// O setor de frota vê tudo na Central (sub-aba Plano → "Checagem diária"):
+// quem fez, a hora, as fotos, as máquinas que ficaram sem checagem, e abre uma
+// OS corretiva a partir de um problema.
+//
+// Banco: frota_checagem_qr e frota_checagens (database/011_frota_checagem_diaria.sql).
+// Os itens vêm das checagens diárias do modelo de plano aplicado na máquina
+// (frota_plano_modelo_itens.tipo = 'diaria'); sem modelo, usa a lista padrão.
+
+import express from 'express';
+import crypto from 'node:crypto';
+import QRCode from 'qrcode';
+import {
+  sb, q, texto, numero, hojeSantarem, permitido, placaLimpa, escHtml, dataBr,
+  lerArquivoBase64, subirArquivo, enviarArquivo,
+} from './frotaComum.js';
+import { categoriaVeiculo } from './planoManutencao.js';
+
+const podeGerir = (email) => permitido('FROTA_GESTORES', email);
+const DIA_MS = 86400000;
+const somarDias = (iso, dias) => new Date(Date.parse(`${iso}T12:00:00Z`) + Math.round(dias) * DIA_MS).toISOString().slice(0, 10);
+const dataOk = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+
+/** Lista usada quando a máquina não tem modelo de plano com checagens diárias. */
+export const CHECAGEM_PADRAO = [
+  'Nível de óleo do motor - Verificar',
+  'Nível do líquido de arrefecimento - Verificar',
+  'Nível do óleo hidráulico - Verificar',
+  'Vazamentos de óleo, água ou combustível - Inspecionar',
+  'Separador de água do combustível - Drenar',
+  'Filtro de ar (indicador de restrição) - Verificar',
+  'Pneus ou esteiras - Inspecionar',
+  'Lubrificação dos pinos e articulações - Verificar',
+  'Painel, indicadores e alarmes - Testar',
+  'Luzes, buzina e alarme de ré - Testar',
+  'Cinto de segurança - Inspecionar',
+  'Extintor - Verificar',
+];
+
+function erroUso(msg, status = 400) { return Object.assign(new Error(msg), { status, uso: true }); }
+function falha(res, err, contexto) {
+  if (err?.uso) return res.status(err.status || 400).json({ erro: err.message });
+  const msg = String(err?.message || err);
+  if (/frota_checagem|PGRST205|42P01/.test(msg)) {
+    return res.status(503).json({ erro: 'A checagem diária ainda não foi ativada no banco (falta aplicar o database/011_frota_checagem_diaria.sql).' });
+  }
+  console.error(`[checagem] erro ao ${contexto}:`, msg);
+  return res.status(500).json({ erro: `Não foi possível ${contexto}.` });
+}
+
+const novoToken = () => crypto.randomBytes(9).toString('base64url');
+const ehMaquina = (v) => v.plate && String(v.status || '').toLowerCase() !== 'inativo' && categoriaVeiculo(v) === 'maquina';
+
+/** Máquinas ativas (as que fazem checagem diária). */
+export async function carregarMaquinas() {
+  const vs = (await sb('/rest/v1/vehicles?select=plate,model,brand,sector,status,type&limit=2000')) || [];
+  return vs.filter(ehMaquina)
+    .map((v) => ({ placa: placaLimpa(v.plate), modelo: [v.brand, v.model].filter(Boolean).join(' '), setor: v.sector || '' }))
+    .sort((a, b) => a.placa.localeCompare(b.placa));
+}
+
+/** Itens da checagem da máquina: diárias do(s) modelo(s) aplicado(s) nela, ou a lista padrão. */
+export async function itensDaMaquina(placa) {
+  try {
+    const usados = (await sb(`/rest/v1/frota_plano_itens?placa=eq.${q(placa)}&modelo_id=not.is.null&ativo=is.true&select=modelo_id&limit=1000`)) || [];
+    const ids = [...new Set(usados.map((u) => u.modelo_id))];
+    if (ids.length) {
+      const mi = (await sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=in.(${ids.join(',')})&tipo=eq.diaria&select=servico&order=ordem.asc,id.asc`)) || [];
+      const lista = [...new Set(mi.map((x) => texto(x.servico, 200)).filter(Boolean))];
+      if (lista.length) return lista;
+    }
+  } catch (e) {
+    console.warn('[checagem] itens do modelo indisponíveis:', e?.message || e);
+  }
+  return CHECAGEM_PADRAO;
+}
+
+/** Horímetro atual pelas leituras (para o celular avisar digitação estranha). */
+async function horimetroAtual(placa) {
+  const [l] = (await sb(`/rest/v1/frota_leituras?placa=eq.${q(placa)}&horimetro=not.is.null&select=horimetro,data&order=data.desc,id.desc&limit=1`).catch(() => [])) || [];
+  const [rq] = (await sb(`/rest/v1/requests?plate=eq.${q(placa)}&horimetre=not.is.null&select=horimetre&order=created_at.desc&limit=1`).catch(() => [])) || [];
+  const vals = [Number(l?.horimetro), Number(rq?.horimetre)].filter((n) => Number.isFinite(n) && n > 0);
+  return l ? Number(l.horimetro) : vals.length ? Math.max(...vals) : null;
+}
+
+/** Valida o envio do celular. */
+export function validarChecagem(c, itensEsperados) {
+  const erros = [];
+  const operador = texto(c.operador, 80);
+  if (operador.length < 3) erros.push('Informe seu nome.');
+  const h = numero(c.horimetro);
+  if (h === null || Number.isNaN(h) || h < 0 || h > 1_000_000) erros.push('Informe o horímetro (só números).');
+  const recebidos = Array.isArray(c.itens) ? c.itens : [];
+  const porItem = new Map(recebidos.map((x) => [texto(x?.item, 200), x]));
+  const itens = [];
+  for (const item of itensEsperados) {
+    const x = porItem.get(item);
+    if (!x || (x.ok !== true && x.ok !== false)) { erros.push(`Marque OK ou Problema em: ${item}`); continue; }
+    itens.push({ item, ok: x.ok, obs: texto(x.obs, 500) || null, foto: x.foto && x.foto.base64 ? x.foto : null });
+  }
+  if (itens.filter((i) => i.foto).length > 12) erros.push('Mande no máximo 12 fotos.');
+  return { erros, dados: { operador, horimetro: Number.isNaN(h) || h === null ? null : Math.round(h * 10) / 10, itens, obs: texto(c.obs, 1000) || null } };
+}
+
+// Limite simples por IP para o endereço sem login.
+const envios = new Map();
+function limiteIp(req) {
+  const ip = req.ip || 'x'; const agora = Date.now();
+  const lista = (envios.get(ip) || []).filter((t) => agora - t < 3600000);
+  if (lista.length >= 30) return false;
+  lista.push(agora); envios.set(ip, lista);
+  if (envios.size > 5000) envios.clear();
+  return true;
+}
+
+async function qrPorToken(token) {
+  if (!/^[A-Za-z0-9_-]{8,40}$/.test(String(token || ''))) return null;
+  const [qr] = (await sb(`/rest/v1/frota_checagem_qr?token=eq.${q(token)}&ativo=is.true&select=placa&limit=1`)) || [];
+  return qr || null;
+}
+
+function urlBase(req) {
+  return (process.env.FROTA_URL_PUBLICA || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+}
+
+export function registrarChecagem(r, autenticar) {
+  const json = express.json({ limit: '200kb' });
+  const jsonFotos = express.json({ limit: '25mb' });
+  const gestor = (req, res, next) =>
+    podeGerir(req.usuario.email) ? next() : res.status(403).json({ erro: 'Só o setor de frota pode fazer isso.' });
+
+  // ---------- Celular (sem login, pelo código do QR) ----------
+  r.get('/checagem-publica/:token', async (req, res) => {
+    try {
+      const qr = await qrPorToken(req.params.token);
+      if (!qr) throw erroUso('QR code inválido ou desativado. Avise o setor de frota.', 404);
+      const hoje = hojeSantarem();
+      const [veic] = (await sb(`/rest/v1/vehicles?plate=eq.${q(qr.placa)}&select=model,brand&limit=1`)) || [];
+      const [itens, atual, feitas] = await Promise.all([
+        itensDaMaquina(qr.placa),
+        horimetroAtual(qr.placa),
+        sb(`/rest/v1/frota_checagens?placa=eq.${q(qr.placa)}&data=eq.${hoje}&select=operador,feito_em,problemas&order=feito_em.asc`),
+      ]);
+      res.json({ placa: qr.placa, modelo: [veic?.brand, veic?.model].filter(Boolean).join(' '), hoje, itens, horimetroAtual: atual, feitasHoje: feitas || [] });
+    } catch (err) { falha(res, err, 'abrir a checagem'); }
+  });
+
+  r.post('/checagem-publica/:token', jsonFotos, async (req, res) => {
+    try {
+      if (!limiteIp(req)) throw erroUso('Muitos envios seguidos. Tente de novo mais tarde.', 429);
+      const qr = await qrPorToken(req.params.token);
+      if (!qr) throw erroUso('QR code inválido ou desativado. Avise o setor de frota.', 404);
+      const esperados = await itensDaMaquina(qr.placa);
+      const { erros, dados } = validarChecagem(req.body || {}, esperados);
+      if (erros.length) throw erroUso(erros.slice(0, 3).join(' '));
+      const hoje = hojeSantarem();
+      const pasta = `checagem/${qr.placa}/${hoje}-${crypto.randomBytes(4).toString('hex')}`;
+      const itens = [];
+      let n = 0;
+      for (const it of dados.itens) {
+        let foto = null; let fotoTipo = null;
+        if (it.foto) {
+          const arq = lerArquivoBase64(it.foto.base64, it.foto.tipo);
+          if (arq.erro && arq.erro !== 'vazio') throw erroUso(`Foto de "${it.item}": ${arq.erro}`);
+          if (!arq.erro) {
+            n += 1;
+            foto = `${pasta}/${n}.${arq.ext}`; fotoTipo = arq.tipo;
+            await subirArquivo(foto, arq.bytes, arq.tipo);
+          }
+        }
+        itens.push({ item: it.item, ok: it.ok, obs: it.obs, foto, foto_tipo: fotoTipo });
+      }
+      const problemas = itens.filter((i) => !i.ok).length;
+      const [salva] = await sb('/rest/v1/frota_checagens?select=id', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: { placa: qr.placa, data: hoje, horimetro: dados.horimetro, operador: dados.operador, itens, problemas, obs: dados.obs, situacao: problemas ? 'problema' : 'ok' },
+      });
+      // O horímetro informado alimenta o plano de manutenção.
+      await sb('/rest/v1/frota_leituras', {
+        method: 'POST', body: { placa: qr.placa, data: hoje, horimetro: dados.horimetro, por: texto(`Checagem diária: ${dados.operador}`, 120) },
+      }).catch((e) => console.warn('[checagem] leitura do horímetro não gravada:', e?.message || e));
+      res.status(201).json({ ok: true, id: salva?.id, problemas });
+    } catch (err) { falha(res, err, 'salvar a checagem'); }
+  });
+
+  // ---------- Central (com login) ----------
+
+  // Checagens de um dia (todas as máquinas) ou o histórico de uma máquina.
+  r.get('/checagem', autenticar, async (req, res) => {
+    try {
+      const hoje = hojeSantarem();
+      const placa = placaLimpa(req.query.placa);
+      const data = dataOk(req.query.data) || hoje;
+      const filtro = placa ? `placa=eq.${q(placa)}&data=gte.${somarDias(hoje, -90)}` : `data=eq.${data}`;
+      const [maquinas, checagens, qrs] = await Promise.all([
+        carregarMaquinas(),
+        sb(`/rest/v1/frota_checagens?${filtro}&select=*&order=feito_em.desc&limit=2000`),
+        sb('/rest/v1/frota_checagem_qr?select=placa,ativo&limit=2000').catch(() => []),
+      ]);
+      const comQr = new Set((qrs || []).filter((x) => x.ativo).map((x) => x.placa));
+      res.json({
+        hoje, data, placa: placa || null,
+        maquinas: maquinas.map((m) => ({ ...m, qr: comQr.has(m.placa) })),
+        checagens: (checagens || []).map((c) => ({ ...c, itens: (c.itens || []).map((i, n) => ({ ...i, foto: i.foto ? n : null })) })),
+        podeGerir: podeGerir(req.usuario.email),
+      });
+    } catch (err) { falha(res, err, 'carregar as checagens'); }
+  });
+
+  // Resumo por dia (para o calendário).
+  r.get('/checagem/resumo', autenticar, async (req, res) => {
+    try {
+      const hoje = hojeSantarem();
+      const de = dataOk(req.query.de) || somarDias(hoje, -45);
+      const ate = dataOk(req.query.ate) || hoje;
+      const [maquinas, linhas] = await Promise.all([
+        carregarMaquinas(),
+        sb(`/rest/v1/frota_checagens?data=gte.${de}&data=lte.${ate}&select=data,placa,situacao&order=data.asc,id.asc&limit=20000`),
+      ]);
+      const dias = {};
+      for (const l of linhas || []) {
+        const d = (dias[l.data] ||= { data: l.data, placas: new Set(), problemas: new Set() });
+        d.placas.add(l.placa);
+        if (l.situacao === 'problema') d.problemas.add(l.placa);
+      }
+      // problemas = máquinas com problema ainda em aberto naquele dia
+      res.json({ hoje, maquinas: maquinas.length, dias: Object.values(dias).map((d) => ({ data: d.data, feitas: d.placas.size, problemas: d.problemas.size })) });
+    } catch (err) { falha(res, err, 'carregar o resumo das checagens'); }
+  });
+
+  r.get('/checagem/:id/foto/:n', autenticar, async (req, res) => {
+    try {
+      const id = Number(req.params.id); const n = Number(req.params.n);
+      if (!(id > 0) || !(n >= 0)) throw erroUso('Foto não encontrada.', 404);
+      const [c] = (await sb(`/rest/v1/frota_checagens?id=eq.${id}&select=placa,itens&limit=1`)) || [];
+      const it = c?.itens?.[n];
+      if (!it?.foto) throw erroUso('Foto não encontrada.', 404);
+      await enviarArquivo(res, it.foto, it.foto_tipo, `checagem-${c.placa}-${n + 1}`);
+    } catch (err) { falha(res, err, 'abrir a foto'); }
+  });
+
+  // Problema resolvido sem OS (ex.: completou o óleo na hora).
+  r.post('/checagem/:id/tratar', autenticar, gestor, json, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!(id > 0)) throw erroUso('Checagem não encontrada.', 404);
+      await sb(`/rest/v1/frota_checagens?id=eq.${id}`, {
+        method: 'PATCH',
+        body: { situacao: 'tratado', tratado_por: req.usuario.email, tratado_em: new Date().toISOString(), tratado_obs: texto(req.body?.obs, 500) || null },
+      });
+      res.json({ ok: true });
+    } catch (err) { falha(res, err, 'marcar como tratado'); }
+  });
+
+  // OS corretiva com os itens que deram problema.
+  r.post('/checagem/:id/os', autenticar, gestor, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const [c] = (await sb(`/rest/v1/frota_checagens?id=eq.${id}&select=*&limit=1`)) || [];
+      if (!c) throw erroUso('Checagem não encontrada.', 404);
+      if (c.os_id) throw erroUso('Essa checagem já tem OS.');
+      const problemas = (c.itens || []).filter((i) => !i.ok);
+      if (!problemas.length) throw erroUso('Essa checagem não tem problema marcado.');
+      const [veic] = (await sb(`/rest/v1/vehicles?plate=eq.${q(c.placa)}&select=sector&limit=1`)) || [];
+      const lista = problemas.map((p) => (p.obs ? `${p.item} (${p.obs})` : p.item)).join('; ');
+      const [os] = await sb('/rest/v1/frota_os?select=id,numero', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: {
+          placa: c.placa, tipo: 'corretiva',
+          descricao: texto(`Problema na checagem diária de ${dataBr(c.data)} (${c.operador}): ${lista}`, 2000),
+          data_entrada: hojeSantarem(), horimetro: c.horimetro ?? null,
+          centro_custo: veic?.sector || null, criado_por: req.usuario.email,
+        },
+      });
+      await Promise.all([
+        sb('/rest/v1/frota_os_historico', { method: 'POST', body: { os_id: os.id, por: req.usuario.email, acao: 'Abriu a OS pela checagem diária', detalhe: `${problemas.length} problema(s)` } }),
+        sb('/rest/v1/frota_os_checklist', {
+          method: 'POST',
+          body: problemas.map((p, i) => ({ os_id: os.id, item: texto(p.item, 200), grupo: 'Problemas da checagem diária', ordem: i + 1, obs: p.obs || null })),
+        }).catch((e) => console.warn('[checagem] checklist da OS não gravado:', e?.message || e)),
+        sb(`/rest/v1/frota_checagens?id=eq.${id}`, {
+          method: 'PATCH', body: { os_id: os.id, situacao: 'tratado', tratado_por: req.usuario.email, tratado_em: new Date().toISOString(), tratado_obs: `Aberta a ${os.numero}` },
+        }),
+      ]);
+      res.status(201).json({ os });
+    } catch (err) { falha(res, err, 'abrir a OS corretiva'); }
+  });
+
+  // QR codes: lista das máquinas com e sem QR.
+  r.get('/checagem/qr', autenticar, async (req, res) => {
+    try {
+      const [maquinas, qrs] = await Promise.all([carregarMaquinas(), sb('/rest/v1/frota_checagem_qr?select=placa,token,ativo&limit=2000')]);
+      const porPlaca = Object.fromEntries((qrs || []).map((x) => [x.placa, x]));
+      const base = urlBase(req);
+      res.json({
+        maquinas: maquinas.map((m) => {
+          const x = porPlaca[m.placa];
+          return { ...m, link: x?.ativo ? `${base}/checagem/${x.token}` : null };
+        }),
+        podeGerir: podeGerir(req.usuario.email),
+      });
+    } catch (err) { falha(res, err, 'carregar os QR codes'); }
+  });
+
+  // Cria o QR das máquinas que ainda não têm (ou de uma placa só).
+  r.post('/checagem/qr/gerar', autenticar, gestor, json, async (req, res) => {
+    try {
+      const [maquinas, qrs] = await Promise.all([carregarMaquinas(), sb('/rest/v1/frota_checagem_qr?select=placa&limit=2000')]);
+      const tem = new Set((qrs || []).map((x) => x.placa));
+      const placa = placaLimpa(req.body?.placa);
+      const alvo = placa ? [placa] : maquinas.map((m) => m.placa);
+      const novos = alvo.filter((p) => !tem.has(p)).map((p) => ({ placa: p, token: novoToken(), criado_por: req.usuario.email }));
+      if (novos.length) await sb('/rest/v1/frota_checagem_qr', { method: 'POST', body: novos });
+      res.json({ ok: true, criados: novos.length });
+    } catch (err) { falha(res, err, 'gerar os QR codes'); }
+  });
+
+  // Troca o código de uma máquina (o QR antigo para de funcionar).
+  r.post('/checagem/qr/:placa/trocar', autenticar, gestor, async (req, res) => {
+    try {
+      const placa = placaLimpa(req.params.placa);
+      if (!placa) throw erroUso('Placa inválida.');
+      await sb('/rest/v1/frota_checagem_qr?on_conflict=placa', {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
+        body: { placa, token: novoToken(), ativo: true, criado_por: req.usuario.email, criado_em: new Date().toISOString() },
+      });
+      res.json({ ok: true });
+    } catch (err) { falha(res, err, 'trocar o QR code'); }
+  });
+
+  // Folha para imprimir e colar na cabine.
+  r.get('/checagem/qr/folha', autenticar, async (req, res) => {
+    try {
+      const pedidas = new Set(String(req.query.placas || '').split(',').map(placaLimpa).filter(Boolean));
+      const [maquinas, qrs] = await Promise.all([carregarMaquinas(), sb('/rest/v1/frota_checagem_qr?select=placa,token&ativo=is.true&limit=2000')]);
+      const tok = Object.fromEntries((qrs || []).map((x) => [x.placa, x.token]));
+      const base = urlBase(req);
+      const lista = maquinas.filter((m) => tok[m.placa] && (!pedidas.size || pedidas.has(m.placa)));
+      const cartoes = await Promise.all(lista.map(async (m) => {
+        const svg = await QRCode.toString(`${base}/checagem/${tok[m.placa]}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+        return `<div class="c"><div class="t">CHECAGEM DIÁRIA</div><div class="p">${escHtml(m.placa)}</div><div class="m">${escHtml(m.modelo)}</div>${svg}<div class="i">Aponte a câmera do celular, informe o horímetro e marque cada item antes de começar a trabalhar.</div></div>`;
+      }));
+      res.type('html').send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>QR codes da checagem diária</title>
+<style>body{font-family:Arial,sans-serif;margin:16px;color:#1d2433}h1{font-size:18px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.c{border:2px solid #F7931E;border-radius:10px;padding:12px;text-align:center;break-inside:avoid}.t{font-size:11px;letter-spacing:1px;color:#F7931E;font-weight:bold}
+.p{font-size:26px;font-weight:bold}.m{font-size:12px;color:#556;min-height:16px}.c svg{width:180px;height:180px}.i{font-size:11px;color:#556}
+@media print{.np{display:none}body{margin:0}}</style></head><body>
+<div class="np"><h1>QR codes da checagem diária (${lista.length})</h1><p>Imprima e cole na cabine de cada máquina. <button onclick="print()">Imprimir</button></p></div>
+<div class="g">${cartoes.join('') || '<p>Nenhuma máquina com QR. Gere os QR codes na Central primeiro.</p>'}</div></body></html>`);
+    } catch (err) { falha(res, err, 'montar a folha de QR codes'); }
+  });
+}

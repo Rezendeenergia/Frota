@@ -15,7 +15,8 @@ const _pl = {
   dados: null,        // { hoje, itens, servicos, podeGerir }
   filtro: 'atencao',  // atencao (vencido+próximo) | vencido | proximo | em_dia | sem_base | ''
   busca: '',
-  vista: 'lista',     // lista (status da frota) | calendario | servicos | veiculos | modelos
+  vista: 'lista',     // lista (status da frota) | calendario | checagem | servicos | veiculos | modelos
+  checagem: null,     // resumo da checagem diária por dia (calendário); null = indisponível
   status: '',         // filtro da lista da frota
   categoria: '',      // maquina | caminhao | leve | outro
   mes: null,          // 'AAAA-MM' do calendário
@@ -75,13 +76,13 @@ function _plEstilo() {
 }
 
 async function renderPlano() {
-  _plEstilo();
+  _plEstilo(); _chkEstilo();
   const alvo = document.getElementById('manutSub');
   alvo.innerHTML = '<div class="estado-global"><span class="spinner"></span> Calculando o plano…</div>';
   try {
     // lista de veículos (para o formulário) vem das opções das OS
     if (!_os.opcoes) _os.opcoes = await api('/os/opcoes');
-    _pl.dados = await api('/plano');
+    [_pl.dados, _pl.checagem] = await Promise.all([api('/plano'), _chkResumo()]);
   } catch (err) {
     alvo.innerHTML = `<div class="aviso-erro">⚠️ ${esc(err.message)}</div>`;
     return;
@@ -108,6 +109,7 @@ function _plDesenhar() {
       <div class="cr-abas" style="margin:0">
         <button class="cr-aba ${_pl.vista === 'lista' ? 'ativa' : ''}" data-vista="lista" title="Status de cada veículo da frota">Lista</button>
         <button class="cr-aba ${_pl.vista === 'calendario' ? 'ativa' : ''}" data-vista="calendario">Calendário</button>
+        <button class="cr-aba ${_pl.vista === 'checagem' ? 'ativa' : ''}" data-vista="checagem" title="Checagem diária das máquinas feita pelo operador no celular">Checagem diária</button>
         <button class="cr-aba ${_pl.vista === 'servicos' ? 'ativa' : ''}" data-vista="servicos" title="Cada serviço do plano, um por linha">Serviços</button>
         <button class="cr-aba ${_pl.vista === 'veiculos' ? 'ativa' : ''}" data-vista="veiculos" title="Horímetro/KM atual e média de uso por dia">Horímetro e KM</button>
         <button class="cr-aba ${_pl.vista === 'modelos' ? 'ativa' : ''}" data-vista="modelos" title="Planos por tipo de máquina ou veículo">Modelos por tipo</button>
@@ -118,7 +120,7 @@ function _plDesenhar() {
     <div class="os-cards" ${_pl.vista !== 'servicos' ? 'style="display:none"' : ''}>${cards.map((c) =>
       `<button class="os-card ${_pl.filtro === c.id ? 'ativo' : ''}" data-f="${c.id}"><div class="n">${c.n}</div><div class="r">${esc(c.r)}</div></button>`).join('')}</div>
     <div class="cr-filtros" ${_pl.vista === 'modelos' ? 'style="display:none"' : ''}>
-      <div class="cr-campo"><label>${['veiculos', 'lista'].includes(_pl.vista) ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
+      <div class="cr-campo"><label>${['veiculos', 'lista', 'checagem'].includes(_pl.vista) ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
     </div>
     <div id="plCorpo"></div>`;
   document.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { _pl.filtro = b.dataset.f; _plDesenhar(); }));
@@ -148,6 +150,7 @@ function _plFiltrados(todasSituacoes = false) {
 function _plCorpo() {
   if (_pl.vista === 'lista') return _plFrota();
   if (_pl.vista === 'calendario') return _plCalendario();
+  if (_pl.vista === 'checagem') return _plChecagem();
   if (_pl.vista === 'veiculos') return _plVeiculos();
   if (_pl.vista === 'modelos') return _plModelos();
   const el = document.getElementById('plCorpo');
@@ -249,11 +252,18 @@ function _plCalendario() {
     g.agendamento = a;
     g.itens = _plItensDoRetorno(a);
   }
+  // Checagem diária: um resumo por dia (até hoje), não uma linha por máquina.
+  for (const d of _pl.checagem?.dias || []) {
+    if (b) continue;
+    (porDia[d.data] ||= {})['checagem|'] = { placa: '', dia: d.data, tipo: 'checagem', itens: [], situacao: 'em_dia', resumo: d };
+  }
   const nomeMes = primeiro.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const diasNoMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
   const celulas = Math.ceil((primeiro.getUTCDay() + diasNoMes) / 7) * 7;
-  const ordemTipo = { retorno: 0, parada: 1, cotar: 2 };
-  const rotulo = (g) => g.tipo === 'retorno' ? `↩ ${g.placa} · retorno${g.agendamento.os_id ? ' (OS)' : ''}`
+  const ordemTipo = { checagem: -1, retorno: 0, parada: 1, cotar: 2 };
+  const totalMaq = _pl.checagem?.maquinas || 0;
+  const rotulo = (g) => g.tipo === 'checagem' ? `✓ Checagem ${g.resumo.feitas}${totalMaq ? `/${totalMaq}` : ''}${g.resumo.problemas ? ` · ⚠ ${g.resumo.problemas}` : ''}`
+    : g.tipo === 'retorno' ? `↩ ${g.placa} · retorno${g.agendamento.os_id ? ' (OS)' : ''}`
     : g.tipo === 'cotar' ? `🛒 ${g.placa} · cotar ${g.itens.length}`
       : `${g.placa} · ${g.itens.length === 1 ? g.itens[0].servico : `${g.itens.length} serviços`}`;
   let html = '';
@@ -263,7 +273,7 @@ function _plCalendario() {
     const evs = Object.entries(porDia[iso] || {}).sort(([, x], [, y]) => ordemTipo[x.tipo] - ordemTipo[y.tipo] || _PL_ORDEM[x.situacao] - _PL_ORDEM[y.situacao] || x.placa.localeCompare(y.placa));
     html += `<div class="pl-dia ${d.getUTCMonth() !== mes - 1 ? 'fora' : ''} ${iso === hoje ? 'hoje' : ''}">
       <div class="d">${d.getUTCDate()}${evs.length > 1 ? ` <span class="sub">· ${evs.length}</span>` : ''}</div>
-      ${evs.slice(0, 5).map(([chave, g]) => `<button type="button" class="pl-ev ${g.tipo === 'parada' ? g.situacao : g.tipo}" data-dia="${esc(`${iso}|${chave}`)}"
+      ${evs.slice(0, 5).map(([chave, g]) => `<button type="button" class="pl-ev ${g.tipo === 'parada' ? g.situacao : g.tipo === 'checagem' ? `chk${g.resumo.problemas ? ' prob' : ''}` : g.tipo}" data-dia="${esc(`${iso}|${chave}`)}"
         title="${esc(g.itens.map((i) => i.servico).join('\n') || g.agendamento?.obs || '')}">${esc(rotulo(g))}</button>`).join('')}
       ${evs.length > 5 ? `<span class="sub">+${evs.length - 5}</span>` : ''}
     </div>`;
@@ -277,7 +287,7 @@ function _plCalendario() {
       <button class="cr-btn peq" id="plAnt">‹</button><b>${esc(nomeMes)}</b><button class="cr-btn peq" id="plProx">›</button>
       <button class="cr-btn peq" id="plHoje">Hoje</button>
       ${pode && _pl.dados.agendamentos !== null ? '<button class="cr-btn peq" id="plAgendarCal">+ Agendar retorno da operação</button>' : ''}
-      <span class="pl-legenda"><i class="pl-ev retorno"></i>retorno agendado <i class="pl-ev em_dia"></i>parada prevista <i class="pl-ev proximo"></i>próxima <i class="pl-ev vencido"></i>vencida <i class="pl-ev cotar"></i>cotar e comprar (50 h antes)</span>
+      <span class="pl-legenda"><i class="pl-ev retorno"></i>retorno agendado <i class="pl-ev em_dia"></i>parada prevista <i class="pl-ev proximo"></i>próxima <i class="pl-ev vencido"></i>vencida <i class="pl-ev cotar"></i>cotar e comprar (50 h antes)${_pl.checagem ? ' <i class="pl-ev chk"></i>checagem diária feitas/máquinas' : ''}</span>
     </div>
     <div id="plAgCal"></div>
     <div class="pl-cal">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => `<div class="cab">${d}</div>`).join('')}${html}</div>
@@ -295,6 +305,7 @@ function _plCalendario() {
   const abrir = (chave) => {
     const [dia, ...resto] = chave.split('|');
     const g = porDia[dia]?.[resto.join('|')];
+    if (g?.tipo === 'checagem') { _pl.diaAberto = null; _chk.data = dia; _chk.placa = null; _pl.vista = 'checagem'; _plDesenhar(); return; }
     if (g) _plRevisao(g);
   };
   el.querySelectorAll('[data-dia]').forEach((bt) => bt.addEventListener('click', () => { _pl.diaAberto = bt.dataset.dia; abrir(bt.dataset.dia); }));
@@ -802,7 +813,7 @@ function _plUsoForm(placa) {
       const mudouMedia = gestor && (String(d.horas_dia ?? '') !== String(u.horasDiaInformado ?? '') || String(d.km_dia ?? '') !== String(u.kmDiaInformado ?? ''));
       if (mudouMedia) await post('/plano/media', { placa, horas_dia: d.horas_dia, km_dia: d.km_dia });
       if (!d.horimetro && !d.km && !mudouMedia) { msg.innerHTML = '<div class="cr-msg erro">Informe o horímetro, o KM ou a média.</div>'; bt.disabled = false; return; }
-      _pl.dados = await api('/plano'); // recalcula o plano com a nova leitura
+      [_pl.dados, _pl.checagem] = await Promise.all([api('/plano'), _chkResumo()]); // recalcula o plano com a nova leitura
       _pl.uso = null;
       _plCorpo();
     } catch (err) { msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`; bt.disabled = false; }

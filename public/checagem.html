@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Checagem diária — Rezende Energia</title>
+  <link rel="icon" href="/img/favicon.png">
+  <script src="/js/rezende-tema.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/rezende-tema.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--f-texto); font-size: 16px; line-height: 1.45; color: var(--texto); background: var(--fundo); -webkit-font-smoothing: antialiased; }
+    header { background: var(--rz-azul-900, #0f1b2d); color: #fff; padding: 14px 16px; display: flex; align-items: center; gap: 12px; }
+    header img { height: 30px; }
+    header .t { font-family: var(--f-titulo); font-weight: 700; font-size: 18px; line-height: 1.1; }
+    header .s { font-size: 13px; opacity: .8; }
+    main { max-width: 640px; margin: 0 auto; padding: 14px 14px 120px; }
+    .card { background: var(--sup); border: 1px solid var(--linha); border-radius: var(--raio-g, 14px); padding: 14px; margin-bottom: 12px; }
+    .placa { font-family: var(--f-titulo); font-size: 30px; font-weight: 700; line-height: 1; }
+    .sub { color: var(--texto-2); font-size: 14px; }
+    label { display: block; font-weight: 600; font-size: 14px; margin: 10px 0 4px; }
+    input, textarea { width: 100%; font: inherit; font-size: 17px; padding: 11px 12px; border: 1px solid var(--linha-forte); border-radius: var(--raio, 10px); background: var(--fundo); color: var(--texto); }
+    textarea { min-height: 64px; font-size: 15px; }
+    .aviso { background: var(--aviso-fundo); color: var(--aviso); border-radius: var(--raio, 10px); padding: 8px 10px; font-size: 14px; margin-top: 8px; }
+    .erro { background: var(--alerta-fundo); color: var(--alerta); border-radius: var(--raio, 10px); padding: 10px 12px; font-size: 15px; margin: 10px 0; }
+    .ok-msg { background: var(--ok-fundo); color: var(--ok); border-radius: var(--raio, 10px); padding: 14px; font-size: 16px; }
+    h2 { font-family: var(--f-titulo); font-size: 18px; margin: 18px 4px 8px; }
+    .item { background: var(--sup); border: 1px solid var(--linha); border-radius: var(--raio, 10px); padding: 12px; margin-bottom: 8px; }
+    .item.ok { border-color: var(--ok); }
+    .item.prob { border-color: var(--alerta); background: var(--alerta-fundo); }
+    .item .nome { font-weight: 600; }
+    .bts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .bts button { font: inherit; font-weight: 600; font-size: 16px; padding: 12px; border-radius: var(--raio, 10px); border: 2px solid var(--linha-forte); background: var(--fundo); color: var(--texto); }
+    .bts button.sel-ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+    .bts button.sel-prob { background: var(--alerta); border-color: var(--alerta); color: #fff; }
+    .extra { margin-top: 8px; }
+    .foto { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    .foto label.bt { margin: 0; display: inline-block; padding: 9px 12px; border: 1px dashed var(--linha-forte); border-radius: var(--raio, 10px); font-weight: 600; background: var(--fundo); }
+    .foto img { height: 56px; border-radius: 6px; }
+    .rodape { position: fixed; left: 0; right: 0; bottom: 0; background: var(--sup); border-top: 1px solid var(--linha); padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+    .rodape .in { max-width: 640px; margin: 0 auto; display: flex; gap: 10px; align-items: center; }
+    .rodape .prog { flex: 1; font-size: 14px; color: var(--texto-2); }
+    .principal { font: inherit; font-weight: 700; font-size: 17px; padding: 13px 18px; border: 0; border-radius: var(--raio, 10px); background: var(--laranja); color: var(--sobre-laranja, #fff); }
+    .principal:disabled { opacity: .5; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="/img/logo-rezende-branca.png" alt="Rezende">
+    <div><div class="t">Checagem diária</div><div class="s">Antes de começar a trabalhar</div></div>
+  </header>
+  <main id="app"><div class="card">Carregando…</div></main>
+  <div class="rodape" id="rodape" style="display:none">
+    <div class="in"><div class="prog" id="prog"></div><button class="principal" id="enviar">Enviar</button></div>
+  </div>
+<script>
+(() => {
+  const token = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
+  const api = `/api/frota/checagem-publica/${encodeURIComponent(token)}`;
+  const app = document.getElementById('app');
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
+  let dados = null; const resp = {};
+
+  // Reduz a foto (celular tira fotos grandes) para JPEG de até 1280 px.
+  function reduzir(arquivo) {
+    return new Promise((ok, erro) => {
+      const img = new Image(); const url = URL.createObjectURL(arquivo);
+      img.onload = () => {
+        const fator = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * fator); c.height = Math.round(img.height * fator);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        const d = c.toDataURL('image/jpeg', 0.72);
+        ok({ base64: d.split(',')[1], tipo: 'image/jpeg', previa: d });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); erro(new Error('Não foi possível ler a foto.')); };
+      img.src = url;
+    });
+  }
+
+  function progresso() {
+    const total = dados.itens.length; const feitos = dados.itens.filter((_, i) => resp[i]?.ok !== undefined).length;
+    const prob = dados.itens.filter((_, i) => resp[i]?.ok === false).length;
+    document.getElementById('prog').textContent = `${feitos} de ${total} marcados${prob ? ` · ${prob} com problema` : ''}`;
+  }
+
+  function desenharItem(i) {
+    const el = document.getElementById(`it${i}`); const r = resp[i] || {};
+    el.className = `item${r.ok === true ? ' ok' : r.ok === false ? ' prob' : ''}`;
+    el.innerHTML = `<div class="nome">${esc(dados.itens[i])}</div>
+      <div class="bts"><button data-v="1" class="${r.ok === true ? 'sel-ok' : ''}">✓ OK</button><button data-v="0" class="${r.ok === false ? 'sel-prob' : ''}">⚠ Problema</button></div>
+      ${r.ok === false ? `<div class="extra"><textarea placeholder="O que você viu? (ex.: vazando óleo na mangueira)">${esc(r.obs || '')}</textarea>
+        <div class="foto"><label class="bt">📷 ${r.foto ? 'Trocar foto' : 'Tirar foto'}<input type="file" accept="image/*" capture="environment" hidden></label>${r.foto ? `<img src="${r.foto.previa}" alt="">` : ''}</div></div>` : ''}`;
+    el.querySelectorAll('.bts button').forEach((b) => b.onclick = () => { resp[i] = { ...resp[i], ok: b.dataset.v === '1' }; desenharItem(i); progresso(); });
+    const ta = el.querySelector('textarea'); if (ta) ta.oninput = () => { resp[i].obs = ta.value; };
+    const f = el.querySelector('input[type=file]');
+    if (f) f.onchange = async () => {
+      if (!f.files[0]) return;
+      try { resp[i].foto = await reduzir(f.files[0]); desenharItem(i); } catch (e) { alert(e.message); }
+    };
+  }
+
+  function tela() {
+    const nome = localStorage.getItem('checagem_operador') || '';
+    const feitas = dados.feitasHoje || [];
+    app.innerHTML = `<div class="card"><div class="placa">${esc(dados.placa)}</div><div class="sub">${esc(dados.modelo || '')}</div>
+        ${feitas.length ? `<div class="aviso">Já feita hoje por ${feitas.map((f) => `${esc(f.operador)} às ${hora(f.feito_em)}`).join(', ')}. Pode fazer de novo se trocou de turno.</div>` : ''}
+        <label for="op">Seu nome</label><input id="op" autocomplete="name" value="${esc(nome)}" placeholder="Nome e sobrenome">
+        <label for="hor">Horímetro agora</label><input id="hor" inputmode="decimal" placeholder="${dados.horimetroAtual ? `Último: ${String(dados.horimetroAtual).replace('.', ',')} h` : 'Ex.: 1250,5'}">
+        <div id="avisoHor"></div></div>
+      <h2>Itens (${dados.itens.length})</h2>
+      ${dados.itens.map((_, i) => `<div id="it${i}"></div>`).join('')}
+      <label for="obsg">Observação geral (opcional)</label><textarea id="obsg"></textarea>
+      <div id="erro"></div>`;
+    dados.itens.forEach((_, i) => desenharItem(i));
+    const hor = document.getElementById('hor');
+    hor.oninput = () => {
+      const v = Number(hor.value.replace(/\./g, '').replace(',', '.')); const a = dados.horimetroAtual;
+      document.getElementById('avisoHor').innerHTML = a && Number.isFinite(v) && v > 0 && (v < a - 1 || v > a + 300)
+        ? `<div class="aviso">O último horímetro foi ${String(a).replace('.', ',')} h. Confira se digitou certo.</div>` : '';
+    };
+    document.getElementById('rodape').style.display = '';
+    progresso();
+  }
+
+  async function enviar() {
+    const erroEl = document.getElementById('erro'); erroEl.innerHTML = '';
+    const operador = document.getElementById('op').value.trim();
+    const faltam = dados.itens.filter((_, i) => resp[i]?.ok === undefined).length;
+    const mostrar = (m) => { erroEl.innerHTML = `<div class="erro">${esc(m)}</div>`; erroEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    if (operador.length < 3) return mostrar('Informe seu nome.');
+    if (!document.getElementById('hor').value.trim()) return mostrar('Informe o horímetro.');
+    if (faltam) return mostrar(`Falta marcar ${faltam} item(ns).`);
+    const bt = document.getElementById('enviar'); bt.disabled = true; bt.textContent = 'Enviando…';
+    try {
+      localStorage.setItem('checagem_operador', operador);
+      const corpo = {
+        operador, horimetro: document.getElementById('hor').value.trim(), obs: document.getElementById('obsg').value,
+        itens: dados.itens.map((item, i) => ({ item, ok: resp[i].ok, obs: resp[i].obs || '', foto: resp[i].ok === false && resp[i].foto ? { base64: resp[i].foto.base64, tipo: resp[i].foto.tipo } : null })),
+      };
+      const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.erro || 'Não foi possível enviar. Tente de novo.');
+      document.getElementById('rodape').style.display = 'none';
+      app.innerHTML = `<div class="card"><div class="placa">${esc(dados.placa)}</div>
+        <div class="ok-msg" style="margin-top:10px">✓ Checagem enviada. Obrigado, ${esc(operador.split(' ')[0])}!
+        ${j.problemas ? `<br><b>${j.problemas} problema(s)</b> foram avisados ao setor de frota.` : '<br>Tudo OK, bom trabalho.'}</div></div>`;
+      window.scrollTo(0, 0);
+    } catch (e) {
+      mostrar(e.message); bt.disabled = false; bt.textContent = 'Enviar';
+    }
+  }
+  document.getElementById('enviar').onclick = enviar;
+
+  fetch(api).then(async (r) => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.erro || 'Não foi possível abrir a checagem.');
+    dados = j; tela();
+  }).catch((e) => { app.innerHTML = `<div class="erro">${esc(e.message)}</div>`; });
+})();
+</script>
+</body>
+</html>

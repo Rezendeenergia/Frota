@@ -19,6 +19,8 @@ app.use(express.static(PUBLIC_DIR));
 
 // Central da Frota — tela principal e tela de login.
 app.get('/frota', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'frota.html')));
+// Checagem diária pelo QR code da máquina (sem login; o código da máquina vai no endereço).
+app.get('/checagem/:token', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'checagem.html')));
 app.get('/frota/login', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'frota-login.html')));
 
 // O painel de TV e o rastreamento (/rastreamento) foram retirados: o endereço
