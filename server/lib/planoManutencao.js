@@ -16,6 +16,7 @@
 // Banco: frota_plano_itens (database/005_frota_plano.sql).
 
 import express from 'express';
+import { lerPlanilhaModelo, planilhaExemplo } from './planilhaModelo.js';
 import crypto from 'node:crypto';
 import {
   sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, placaLimpa, permitido,
@@ -768,6 +769,29 @@ function registrarModelosELeituras(r, autenticar, gestor, json) {
   });
 
   // Criar ou editar um modelo com a lista de serviços.
+  // Lê uma planilha de serviços para o modelo (não grava; a tela mostra para conferir).
+  r.post('/plano/modelos/ler-planilha', autenticar, gestor, express.json({ limit: '12mb' }), async (req, res) => {
+    try {
+      const b64 = String(req.body?.base64 || '');
+      if (!b64) throw erroUso('Escolha a planilha.');
+      const bytes = Buffer.from(b64, 'base64');
+      if (bytes.length > 8 * 1024 * 1024) throw erroUso('Planilha maior que 8 MB.');
+      const medida = MEDIDAS.includes(req.body?.medida) ? req.body.medida : 'horas';
+      res.json(await lerPlanilhaModelo(bytes, medida));
+    } catch (err) { falha(res, err, 'ler a planilha'); }
+  });
+
+  // Planilha de exemplo para preencher.
+  r.get('/plano/modelos/planilha-exemplo', autenticar, async (req, res) => {
+    try {
+      const medida = req.query.medida === 'km' ? 'km' : 'horas';
+      const buf = await planilhaExemplo(medida);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="servicos-do-modelo-${medida}.xlsx"`);
+      res.send(Buffer.from(buf));
+    } catch (err) { falha(res, err, 'gerar a planilha de exemplo'); }
+  });
+
   r.post('/plano/modelos', autenticar, gestor, json, async (req, res) => {
     try {
       const c = req.body || {};

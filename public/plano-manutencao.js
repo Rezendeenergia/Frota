@@ -69,6 +69,7 @@ function _plEstilo() {
     .pl-placas label { display: flex; gap: .35rem; align-items: center; font-size: .84rem; font-weight: 500; color: var(--texto); }
     .pl-placas input { min-height: 0 !important; width: auto !important; }
     #plModItens .mi-serv { min-width: 320px; }
+    #plModItens tr.pl-importado td { background: var(--laranja-fundo); }
     #plModItens td { padding-top: .3rem; padding-bottom: .3rem; }
     @media (max-width: 640px) { .pl-dia { min-height: 56px; font-size: .66rem; } }
   `;
@@ -889,6 +890,10 @@ function _plModeloForm(m) {
       <div class="tabela-wrap"><table class="cr-tabela" id="plModItens">
         <thead><tr><th>Serviço</th><th>Grupo</th><th>Tipo</th><th>Horas</th><th>KM</th><th>Dias</th><th>Só uma vez</th><th></th></tr></thead>
         <tbody>${(mod.itens.length ? mod.itens : [{}]).map(linha).join('')}</tbody></table></div>
+      ${pode ? `<div class="pl-dica" style="margin-top:.6rem">📄 <b>Tem os serviços numa planilha?</b> Uma linha por serviço, com o nome e a cada quantas horas (máquinas) ou KM (veículos).
+        <label class="cr-btn peq" style="cursor:pointer">Importar planilha<input type="file" id="plModArq" accept=".xlsx,.xls,.csv" hidden></label>
+        <a class="cr-btn peq" id="plModExemplo" href="#">Baixar planilha modelo</a>
+        <div id="plModImp"></div></div>` : ''}
       ${pode ? `<div class="cr-botoes"><button type="button" class="cr-btn" id="plModMais">+ Serviço</button>
         <span style="flex:1"></span><button type="submit" class="cr-btn principal" id="plModSalvar">Salvar modelo</button></div>` : ''}
       <div id="plMsg"></div>
@@ -898,6 +903,49 @@ function _plModeloForm(m) {
   const ligarTirar = () => corpo.querySelectorAll('.mi-tirar').forEach((b) => { b.onclick = () => b.closest('tr').remove(); });
   ligarTirar();
   document.getElementById('plModMais')?.addEventListener('click', () => { corpo.insertAdjacentHTML('beforeend', linha()); ligarTirar(); corpo.lastElementChild.querySelector('input').focus(); });
+  const medidaAtual = () => document.querySelector('#plModF [name="medida"]').value;
+  document.getElementById('plModExemplo')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    location.href = `/api/frota/plano/modelos/planilha-exemplo?medida=${medidaAtual() === 'km' ? 'km' : 'horas'}`;
+  });
+  document.getElementById('plModArq')?.addEventListener('change', async (e) => {
+    const arq = e.target.files[0]; e.target.value = '';
+    const msg = document.getElementById('plModImp');
+    if (!arq) return;
+    msg.innerHTML = '<span class="spinner"></span> Lendo a planilha…';
+    try {
+      const base64 = await new Promise((ok, erro) => {
+        const fr = new FileReader();
+        fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+        fr.onerror = () => erro(new Error('Não consegui ler o arquivo.'));
+        fr.readAsDataURL(arq);
+      });
+      const r = await api('/plano/modelos/ler-planilha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base64, medida: medidaAtual() }) });
+      if (!r.itens.length) { msg.innerHTML = `<div class="cr-msg erro">${esc(r.avisos.join(' ') || 'Nenhum serviço encontrado.')}</div>`; return; }
+      // Mesmo nome de serviço: atualiza a linha; senão, entra no fim. Linhas vazias saem.
+      const chave = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+      corpo.querySelectorAll('tr').forEach((tr) => { if (!tr.querySelector('.mi-serv').value.trim()) tr.remove(); });
+      const porNome = new Map([...corpo.querySelectorAll('tr')].map((tr) => [chave(tr.querySelector('.mi-serv').value), tr]));
+      let novos = 0; let atual = 0;
+      for (const it of r.itens) {
+        const tr = porNome.get(chave(it.servico));
+        if (tr) {
+          tr.querySelector('.mi-h').value = it.intervalo_horas ?? ''; tr.querySelector('.mi-km').value = it.intervalo_km ?? '';
+          tr.querySelector('.mi-d').value = it.intervalo_dias ?? ''; tr.querySelector('.mi-tipo').value = it.tipo;
+          if (it.grupo) tr.querySelector('.mi-grupo').value = it.grupo;
+          tr.querySelector('.mi-unico').checked = !!it.unico;
+          tr.classList.add('pl-importado'); atual += 1;
+        } else {
+          corpo.insertAdjacentHTML('beforeend', linha(it)); corpo.lastElementChild.classList.add('pl-importado'); novos += 1;
+        }
+      }
+      ligarTirar();
+      msg.innerHTML = `<div class="cr-msg ok">${r.itens.length} serviço(s) lido(s): ${novos} novo(s), ${atual} atualizado(s) (em destaque na tabela). Confira e clique em <b>Salvar modelo</b>.</div>
+        ${r.avisos.length ? `<div class="cr-ajuda">${r.avisos.slice(0, 8).map(esc).join('<br>')}${r.avisos.length > 8 ? `<br>… e mais ${r.avisos.length - 8} aviso(s).` : ''}</div>` : ''}`;
+    } catch (err) {
+      msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`;
+    }
+  });
   document.getElementById('plModF').addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target).entries());
