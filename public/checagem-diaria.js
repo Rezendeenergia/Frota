@@ -41,6 +41,7 @@ function _chkEstilo() {
     .chk-det li.prob { background: var(--alerta-fundo); }
     .chk-det li.prob .s { color: var(--alerta); }
     .chk-det img { height: 72px; border-radius: 6px; cursor: zoom-in; }
+    .chk-selfie { width: 84px; height: 84px; object-fit: cover; border-radius: 10px; border: 1px solid var(--linha); }
     .chk-qr { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .5rem; }
     .chk-qr .c { border: 1px solid var(--linha); border-radius: var(--raio-p); padding: .5rem .7rem; background: var(--sup); font-size: .84rem; }
   `;
@@ -86,7 +87,7 @@ async function _plChecagem(recarregar = false) {
   const semQr = maquinas.filter((m) => !m.qr).length;
   const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
   el.innerHTML = `
-    <p class="cr-intro">O operador faz a checagem no celular, pelo QR code colado na máquina, antes de começar a trabalhar. Aqui você confere quem fez, as fotos dos problemas e as máquinas que ficaram sem checagem.</p>
+    <p class="cr-intro">O colaborador faz a checagem no celular, pelo QR code colado na máquina, antes de começar a trabalhar, com a matrícula e uma foto dele. Aqui você confere quem fez, as fotos dos problemas e as máquinas que ficaram sem checagem.</p>
     ${semQr ? `<div class="pl-dica">${semQr} máquina(s) ainda sem QR code.${podeGerir ? ' <button class="cr-btn peq" id="chkGerar">Gerar QR codes</button>' : ''}</div>` : ''}
     <div class="chk-topo">
       <button class="cr-btn peq" id="chkAnt">‹</button>
@@ -101,7 +102,7 @@ async function _plChecagem(recarregar = false) {
       ['problema', conta('problema'), 'Com problema em aberto'], ['tratado', conta('tratado'), 'Problema tratado'],
     ].map(([id, n, r]) => `<button class="os-card ${_chk.filtro === id ? 'ativo' : ''}" data-chkf="${id}"><div class="n">${n}</div><div class="r">${r}</div></button>`).join('')}</div>
     ${filtrada.length ? `<div class="tabela-wrap"><table class="cr-tabela">
-      <thead><tr><th>Máquina</th><th>Situação</th><th>Quem fez</th><th>Horímetro</th><th>Problemas</th><th></th></tr></thead>
+      <thead><tr><th>Máquina</th><th>Situação</th><th>Quem fez (matrícula)</th><th>Horímetro</th><th>Problemas</th><th></th></tr></thead>
       <tbody>${filtrada.map((l) => `<tr>
         <td><b>${esc(l.placa)}</b><div class="sub">${esc([l.modelo, l.setor].filter(Boolean).join(' · '))}${l.qr ? '' : ' · sem QR'}</div></td>
         <td><span class="cr-chip ${_CHK_SIT[l.sit].c}">${_CHK_SIT[l.sit].r}</span></td>
@@ -135,6 +136,7 @@ function _chkDetalhe(alvo, cs) {
   const pode = _chk.dados.podeGerir;
   const hora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
   alvo.innerHTML = cs.map((c) => `<div style="margin:.3rem 0 .8rem">
+      ${c.foto_operador ? `<a href="/api/frota/checagem/${c.id}/foto-colaborador" target="_blank" rel="noopener" style="float:right;margin-left:.6rem"><img class="chk-selfie" src="/api/frota/checagem/${c.id}/foto-colaborador" alt="foto de quem fez" loading="lazy"></a>` : ''}
       <div><b>${esc(c.operador)}</b> · ${hora(c.feito_em)} · horímetro ${c.horimetro != null ? `${_plNum(c.horimetro, 1)} h` : '—'}
         · <span class="cr-chip ${_CHK_SIT[c.situacao].c}">${_CHK_SIT[c.situacao].r}</span>
         ${c.os_id ? ` <button class="cr-btn peq" data-chkos="${c.os_id}">Ver OS</button>` : ''}</div>
