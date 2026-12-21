@@ -1,7 +1,8 @@
 // Checagem diária das máquinas (feita pelo operador no celular).
 //
 // Cada máquina tem um QR code colado na cabine. O QR abre /checagem/<código>
-// sem login: o operador informa o nome, o horímetro e marca cada item como OK
+// sem login: o colaborador informa a matrícula, tira uma foto do rosto (para
+// a auditoria saber quem fez), informa o horímetro e marca cada item como OK
 // ou Problema (com foto e observação). O horímetro vira uma leitura do plano
 // de manutenção (frota_leituras), então a data das paradas se acerta sozinha.
 //
@@ -47,6 +48,9 @@ function erroUso(msg, status = 400) { return Object.assign(new Error(msg), { sta
 function falha(res, err, contexto) {
   if (err?.uso) return res.status(err.status || 400).json({ erro: err.message });
   const msg = String(err?.message || err);
+  if (/matricula|foto_operador|PGRST204/.test(msg)) {
+    return res.status(503).json({ erro: 'Falta atualizar o banco para guardar a matrícula e a foto (database/012_frota_checagem_matricula.sql). Avise o setor de frota.' });
+  }
   if (/frota_checagem|PGRST205|42P01/.test(msg)) {
     return res.status(503).json({ erro: 'A checagem diária ainda não foi ativada no banco (falta aplicar o database/011_frota_checagem_diaria.sql).' });
   }
@@ -93,8 +97,9 @@ async function horimetroAtual(placa) {
 /** Valida o envio do celular. */
 export function validarChecagem(c, itensEsperados) {
   const erros = [];
-  const operador = texto(c.operador, 80);
-  if (operador.length < 3) erros.push('Informe seu nome.');
+  const matricula = texto(c.matricula, 20).replace(/[^0-9A-Za-z.-]/g, '');
+  if (!matricula) erros.push('Informe sua matrícula.');
+  if (!c.foto_operador || !c.foto_operador.base64) erros.push('Tire a sua foto.');
   const h = numero(c.horimetro);
   if (h === null || Number.isNaN(h) || h < 0 || h > 1_000_000) erros.push('Informe o horímetro (só números).');
   const recebidos = Array.isArray(c.itens) ? c.itens : [];
@@ -106,7 +111,7 @@ export function validarChecagem(c, itensEsperados) {
     itens.push({ item, ok: x.ok, obs: texto(x.obs, 500) || null, foto: x.foto && x.foto.base64 ? x.foto : null });
   }
   if (itens.filter((i) => i.foto).length > 12) erros.push('Mande no máximo 12 fotos.');
-  return { erros, dados: { operador, horimetro: Number.isNaN(h) || h === null ? null : Math.round(h * 10) / 10, itens, obs: texto(c.obs, 1000) || null } };
+  return { erros, dados: { matricula, operador: `Matrícula ${matricula}`, fotoOperador: c.foto_operador || null, horimetro: Number.isNaN(h) || h === null ? null : Math.round(h * 10) / 10, itens, obs: texto(c.obs, 1000) || null } };
 }
 
 // Limite simples por IP para o endereço sem login.
@@ -162,6 +167,10 @@ export function registrarChecagem(r, autenticar) {
       if (erros.length) throw erroUso(erros.slice(0, 3).join(' '));
       const hoje = hojeSantarem();
       const pasta = `checagem/${qr.placa}/${hoje}-${crypto.randomBytes(4).toString('hex')}`;
+      const selfie = lerArquivoBase64(dados.fotoOperador.base64, dados.fotoOperador.tipo);
+      if (selfie.erro || !String(selfie.tipo).startsWith('image/')) throw erroUso('A sua foto precisa ser uma imagem. Tire de novo.');
+      const fotoOperador = `${pasta}/colaborador.${selfie.ext}`;
+      await subirArquivo(fotoOperador, selfie.bytes, selfie.tipo);
       const itens = [];
       let n = 0;
       for (const it of dados.itens) {
@@ -180,7 +189,8 @@ export function registrarChecagem(r, autenticar) {
       const problemas = itens.filter((i) => !i.ok).length;
       const [salva] = await sb('/rest/v1/frota_checagens?select=id', {
         method: 'POST', headers: { Prefer: 'return=representation' },
-        body: { placa: qr.placa, data: hoje, horimetro: dados.horimetro, operador: dados.operador, itens, problemas, obs: dados.obs, situacao: problemas ? 'problema' : 'ok' },
+        body: { placa: qr.placa, data: hoje, horimetro: dados.horimetro, operador: dados.operador, matricula: dados.matricula,
+          foto_operador: fotoOperador, foto_operador_tipo: selfie.tipo, itens, problemas, obs: dados.obs, situacao: problemas ? 'problema' : 'ok' },
       });
       // O horímetro informado alimenta o plano de manutenção.
       await sb('/rest/v1/frota_leituras', {
@@ -208,7 +218,7 @@ export function registrarChecagem(r, autenticar) {
       res.json({
         hoje, data, placa: placa || null,
         maquinas: maquinas.map((m) => ({ ...m, qr: comQr.has(m.placa) })),
-        checagens: (checagens || []).map((c) => ({ ...c, itens: (c.itens || []).map((i, n) => ({ ...i, foto: i.foto ? n : null })) })),
+        checagens: (checagens || []).map((c) => ({ ...c, foto_operador: !!c.foto_operador, itens: (c.itens || []).map((i, n) => ({ ...i, foto: i.foto ? n : null })) })),
         podeGerir: podeGerir(req.usuario.email),
       });
     } catch (err) { falha(res, err, 'carregar as checagens'); }
@@ -243,6 +253,16 @@ export function registrarChecagem(r, autenticar) {
       const it = c?.itens?.[n];
       if (!it?.foto) throw erroUso('Foto não encontrada.', 404);
       await enviarArquivo(res, it.foto, it.foto_tipo, `checagem-${c.placa}-${n + 1}`);
+    } catch (err) { falha(res, err, 'abrir a foto'); }
+  });
+
+  r.get('/checagem/:id/foto-colaborador', autenticar, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!(id > 0)) throw erroUso('Foto não encontrada.', 404);
+      const [c] = (await sb(`/rest/v1/frota_checagens?id=eq.${id}&select=placa,matricula,foto_operador,foto_operador_tipo&limit=1`)) || [];
+      if (!c?.foto_operador) throw erroUso('Foto não encontrada.', 404);
+      await enviarArquivo(res, c.foto_operador, c.foto_operador_tipo, `colaborador-${c.matricula || c.placa}`);
     } catch (err) { falha(res, err, 'abrir a foto'); }
   });
 
