@@ -336,6 +336,11 @@ async function iniciar() {
     }
   });
 
+  // Vistas do plano de manutenção (subitens abaixo de Manutenção)
+  document.querySelectorAll('.nav-subitem[data-plvista]').forEach((btn) => {
+    btn.addEventListener('click', () => { abrirVistaPlano(btn.dataset.plvista); fecharSidebar(); });
+  });
+
   // Nav items da sidebar
   document.querySelectorAll('.nav-item[data-aba]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -425,6 +430,7 @@ function trocarAba(nome) {
   document.querySelectorAll('.nav-item[data-aba]').forEach((b) => {
     b.classList.toggle('active', b.dataset.aba === abaMenu);
   });
+  if (typeof _plMarcarMenu === 'function') _plMarcarMenu();
   // Atualiza título no topbar
   const elTit = document.getElementById('topbarTitulo');
   if (elTit) elTit.textContent = TITULOS_ABA[nome] || nome;

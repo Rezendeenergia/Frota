@@ -40,7 +40,10 @@ function renderManutencaoAbas(subPedida) {
     renderManutencaoAbas(b.dataset.msub);
   }));
 
+  // Vista do plano pedida no endereço (?v=), só na primeira abertura
+  if (sub === 'plano' && typeof _pl !== 'undefined' && !_pl.dados && _PL_VISTAS.some((x) => x.id === url.get('v'))) _pl.vista = url.get('v');
   _osUrl();
+  if (typeof _plMarcarMenu === 'function') _plMarcarMenu();
   if (sub === 'painel') renderManutencao().then(() => configurarManutencao());
   else if (sub === 'compras') renderComprasRua();
   else if (sub === 'os') renderOs(url.get('os'));
@@ -51,6 +54,7 @@ function _osUrl() {
   const p = new URLSearchParams({ aba: 'manutencao' });
   if (_manutSubAtiva && _manutSubAtiva !== 'painel') p.set('sub', _manutSubAtiva);
   if (_manutSubAtiva === 'os' && _os.aberta) p.set('os', _os.aberta);
+  if (_manutSubAtiva === 'plano' && typeof _pl !== 'undefined' && _pl.vista) p.set('v', _pl.vista);
   history.replaceState(null, '', '/frota?' + p.toString());
 }
 
