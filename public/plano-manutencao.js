@@ -15,7 +15,7 @@ const _pl = {
   dados: null,        // { hoje, itens, servicos, podeGerir }
   filtro: 'atencao',  // atencao (vencido+próximo) | vencido | proximo | em_dia | sem_base | ''
   busca: '',
-  vista: 'lista',     // lista (status da frota) | calendario | checagem | servicos | veiculos | modelos
+  vista: 'calendario', // calendario | checagem | servicos | lista (status da frota) | veiculos | modelos (escolhidas no menu lateral)
   checagem: null,     // resumo da checagem diária por dia (calendário); null = indisponível
   status: '',         // filtro da lista da frota
   categoria: '',      // maquina | caminhao | leve | outro
@@ -25,6 +25,35 @@ const _pl = {
   modelos: null,      // { modelos, podeGerir } (vista modelos)
   soPlano: true,      // vista veiculos: só os que têm plano
 };
+
+/** Vistas do plano, na ordem do menu lateral (abaixo de Manutenção). */
+const _PL_VISTAS = [
+  { id: 'calendario', rotulo: 'Calendário' },
+  { id: 'checagem', rotulo: 'Checagem diária' },
+  { id: 'servicos', rotulo: 'Serviços' },
+  { id: 'lista', rotulo: 'Lista' },
+  { id: 'veiculos', rotulo: 'Horímetro e KM' },
+  { id: 'modelos', rotulo: 'Modelos por tipo' },
+];
+
+/** Abre uma vista do plano pelo menu lateral. */
+function abrirVistaPlano(vista) {
+  if (!_PL_VISTAS.some((v) => v.id === vista)) vista = 'calendario';
+  _pl.vista = vista;
+  _pl.diaAberto = null;
+  if (typeof _chk !== 'undefined') _chk.placa = null;
+  const naTela = abaAtiva === 'manutencao' && _manutSubAtiva === 'plano' && _pl.dados && document.getElementById('plCorpo');
+  if (naTela) { _plDesenhar(); return; }
+  _manutSubAtiva = 'plano';
+  _os.aberta = null;
+  trocarAba('manutencao');
+}
+
+/** Destaca no menu lateral a vista do plano aberta (ou nenhuma). */
+function _plMarcarMenu() {
+  const ativa = abaAtiva === 'manutencao' && _manutSubAtiva === 'plano' ? _pl.vista : null;
+  document.querySelectorAll('.nav-subitem[data-plvista]').forEach((b) => b.classList.toggle('active', b.dataset.plvista === ativa));
+}
 
 const _PL_SIT = {
   vencido:  { rotulo: 'Vencida',            classe: 'cr-chip-erro' },
@@ -39,6 +68,10 @@ function _plEstilo() {
   const st = document.createElement('style');
   st.id = 'pl-estilo';
   st.textContent = `
+    .pl-busca { flex: 0 1 280px; min-width: 180px; height: 38px; padding: 0 .75rem 0 2rem; font: inherit; font-size: .88rem; color: var(--texto);
+      border: 1px solid var(--linha-forte); border-radius: var(--raio-p); background: var(--sup) no-repeat .6rem center / 14px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23889' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E"); }
+    .pl-busca:focus { outline: none; border-color: var(--laranja); box-shadow: 0 0 0 3px var(--laranja-fundo); }
     .pl-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
     .pl-cal .cab { font: 600 .72rem var(--f-texto); color: var(--texto-3); text-transform: uppercase; text-align: center; padding: .3rem 0; }
     .pl-dia { min-height: 92px; background: var(--sup); border: 1px solid var(--linha); border-radius: var(--raio-p); padding: .3rem .35rem; font-size: .74rem; overflow: hidden; }
@@ -78,6 +111,7 @@ function _plEstilo() {
 
 async function renderPlano() {
   _plEstilo(); _chkEstilo();
+  _plMarcarMenu();
   const alvo = document.getElementById('manutSub');
   alvo.innerHTML = '<div class="estado-global"><span class="spinner"></span> Calculando o plano…</div>';
   try {
@@ -103,30 +137,25 @@ function _plDesenhar() {
     { id: 'sem_base', n: conta('sem_base'), r: 'Sem última execução' },
     { id: '', n: itens.length, r: 'Todos os itens' },
   ];
+  const rotuloVista = (_PL_VISTAS.find((v) => v.id === _pl.vista) || {}).rotulo || '';
+  const busca = _pl.vista !== 'modelos';
   document.getElementById('manutSub').innerHTML = `
     <div class="os-topo">
-      <h3>Plano de manutenção</h3>
+      <h3>Plano de manutenção${rotuloVista ? ` <span class="sub" style="font-weight:600">· ${esc(rotuloVista)}</span>` : ''}</h3>
       <span style="flex:1"></span>
-      <div class="cr-abas" style="margin:0">
-        <button class="cr-aba ${_pl.vista === 'lista' ? 'ativa' : ''}" data-vista="lista" title="Status de cada veículo da frota">Lista</button>
-        <button class="cr-aba ${_pl.vista === 'calendario' ? 'ativa' : ''}" data-vista="calendario">Calendário</button>
-        <button class="cr-aba ${_pl.vista === 'checagem' ? 'ativa' : ''}" data-vista="checagem" title="Checagem diária das máquinas feita pelo operador no celular">Checagem diária</button>
-        <button class="cr-aba ${_pl.vista === 'servicos' ? 'ativa' : ''}" data-vista="servicos" title="Cada serviço do plano, um por linha">Serviços</button>
-        <button class="cr-aba ${_pl.vista === 'veiculos' ? 'ativa' : ''}" data-vista="veiculos" title="Horímetro/KM atual e média de uso por dia">Horímetro e KM</button>
-        <button class="cr-aba ${_pl.vista === 'modelos' ? 'ativa' : ''}" data-vista="modelos" title="Planos por tipo de máquina ou veículo">Modelos por tipo</button>
-      </div>
+      ${busca ? `<input id="plBusca" class="pl-busca" type="search" value="${esc(_pl.busca)}"
+        placeholder="${['veiculos', 'lista', 'checagem'].includes(_pl.vista) ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}"
+        aria-label="Buscar">` : ''}
       ${podeGerir ? `<button class="cr-btn peq" id="plAlerta" title="Envia agora o e-mail de vencidas e próximas">Enviar alerta</button>
         <button class="cr-btn principal" id="plNovo" style="flex:0 0 auto">+ Novo item</button>` : ''}
     </div>
     <div class="os-cards" ${_pl.vista !== 'servicos' ? 'style="display:none"' : ''}>${cards.map((c) =>
       `<button class="os-card ${_pl.filtro === c.id ? 'ativo' : ''}" data-f="${c.id}"><div class="n">${c.n}</div><div class="r">${esc(c.r)}</div></button>`).join('')}</div>
-    <div class="cr-filtros" ${_pl.vista === 'modelos' ? 'style="display:none"' : ''}>
-      <div class="cr-campo"><label>${['veiculos', 'lista', 'checagem'].includes(_pl.vista) ? 'Buscar placa, modelo ou tipo' : 'Buscar placa ou serviço'}</label><input id="plBusca" value="${esc(_pl.busca)}" placeholder="Ex.: QCP2G44 ou óleo" size="24"></div>
-    </div>
     <div id="plCorpo"></div>`;
   document.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { _pl.filtro = b.dataset.f; _plDesenhar(); }));
-  document.querySelectorAll('[data-vista]').forEach((b) => b.addEventListener('click', () => { _pl.vista = b.dataset.vista; _plDesenhar(); }));
-  document.getElementById('plBusca').addEventListener('input', (e) => { _pl.busca = e.target.value; _plCorpo(); });
+  document.getElementById('plBusca')?.addEventListener('input', (e) => { _pl.busca = e.target.value; _plCorpo(); });
+  _plMarcarMenu();
+  _osUrl();
   document.getElementById('plNovo')?.addEventListener('click', () => _plForm());
   document.getElementById('plAlerta')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
