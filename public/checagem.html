@@ -62,7 +62,7 @@
   const app = document.getElementById('app');
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
-  let dados = null; const resp = {};
+  let dados = null; let selfie = null; const resp = {};
 
   // Reduz a foto (celular tira fotos grandes) para JPEG de até 1280 px.
   function reduzir(arquivo) {
@@ -104,11 +104,14 @@
   }
 
   function tela() {
-    const nome = localStorage.getItem('checagem_operador') || '';
+    const mat = localStorage.getItem('checagem_matricula') || '';
     const feitas = dados.feitasHoje || [];
     app.innerHTML = `<div class="card"><div class="placa">${esc(dados.placa)}</div><div class="sub">${esc(dados.modelo || '')}</div>
         ${feitas.length ? `<div class="aviso">Já feita hoje por ${feitas.map((f) => `${esc(f.operador)} às ${hora(f.feito_em)}`).join(', ')}. Pode fazer de novo se trocou de turno.</div>` : ''}
-        <label for="op">Seu nome</label><input id="op" autocomplete="name" value="${esc(nome)}" placeholder="Nome e sobrenome">
+        <label for="op">Sua matrícula</label><input id="op" value="${esc(mat)}" placeholder="Ex.: 1234" autocomplete="off">
+        <label>Sua foto</label>
+        <div class="foto"><label class="bt" id="selfieBt">🤳 Tirar minha foto<input type="file" id="selfie" accept="image/*" capture="user" hidden></label><img id="selfiePrev" alt="" hidden></div>
+        <div class="sub" style="margin-top:4px">A foto mostra quem fez a checagem. Tire com o rosto aparecendo.</div>
         <label for="hor">Horímetro agora</label><input id="hor" inputmode="decimal" placeholder="${dados.horimetroAtual ? `Último: ${String(dados.horimetroAtual).replace('.', ',')} h` : 'Ex.: 1250,5'}">
         <div id="avisoHor"></div></div>
       <h2>Itens (${dados.itens.length})</h2>
@@ -116,6 +119,15 @@
       <label for="obsg">Observação geral (opcional)</label><textarea id="obsg"></textarea>
       <div id="erro"></div>`;
     dados.itens.forEach((_, i) => desenharItem(i));
+    const sf = document.getElementById('selfie');
+    sf.onchange = async () => {
+      if (!sf.files[0]) return;
+      try {
+        selfie = await reduzir(sf.files[0]);
+        const im = document.getElementById('selfiePrev'); im.src = selfie.previa; im.hidden = false;
+        document.getElementById('selfieBt').firstChild.textContent = '🤳 Tirar de novo';
+      } catch (e) { alert(e.message); }
+    };
     const hor = document.getElementById('hor');
     hor.oninput = () => {
       const v = Number(hor.value.replace(/\./g, '').replace(',', '.')); const a = dados.horimetroAtual;
@@ -128,17 +140,18 @@
 
   async function enviar() {
     const erroEl = document.getElementById('erro'); erroEl.innerHTML = '';
-    const operador = document.getElementById('op').value.trim();
+    const matricula = document.getElementById('op').value.trim();
     const faltam = dados.itens.filter((_, i) => resp[i]?.ok === undefined).length;
     const mostrar = (m) => { erroEl.innerHTML = `<div class="erro">${esc(m)}</div>`; erroEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
-    if (operador.length < 3) return mostrar('Informe seu nome.');
+    if (!matricula) return mostrar('Informe sua matrícula.');
+    if (!selfie) return mostrar('Tire a sua foto (botão "Tirar minha foto").');
     if (!document.getElementById('hor').value.trim()) return mostrar('Informe o horímetro.');
     if (faltam) return mostrar(`Falta marcar ${faltam} item(ns).`);
     const bt = document.getElementById('enviar'); bt.disabled = true; bt.textContent = 'Enviando…';
     try {
-      localStorage.setItem('checagem_operador', operador);
+      localStorage.setItem('checagem_matricula', matricula);
       const corpo = {
-        operador, horimetro: document.getElementById('hor').value.trim(), obs: document.getElementById('obsg').value,
+        matricula, foto_operador: { base64: selfie.base64, tipo: selfie.tipo }, horimetro: document.getElementById('hor').value.trim(), obs: document.getElementById('obsg').value,
         itens: dados.itens.map((item, i) => ({ item, ok: resp[i].ok, obs: resp[i].obs || '', foto: resp[i].ok === false && resp[i].foto ? { base64: resp[i].foto.base64, tipo: resp[i].foto.tipo } : null })),
       };
       const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
@@ -146,7 +159,7 @@
       if (!r.ok) throw new Error(j.erro || 'Não foi possível enviar. Tente de novo.');
       document.getElementById('rodape').style.display = 'none';
       app.innerHTML = `<div class="card"><div class="placa">${esc(dados.placa)}</div>
-        <div class="ok-msg" style="margin-top:10px">✓ Checagem enviada. Obrigado, ${esc(operador.split(' ')[0])}!
+        <div class="ok-msg" style="margin-top:10px">✓ Checagem enviada. Obrigado!
         ${j.problemas ? `<br><b>${j.problemas} problema(s)</b> foram avisados ao setor de frota.` : '<br>Tudo OK, bom trabalho.'}</div></div>`;
       window.scrollTo(0, 0);
     } catch (e) {

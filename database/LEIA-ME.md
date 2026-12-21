@@ -18,3 +18,4 @@ Aplique no **SQL Editor do Supabase** na ordem numérica.
 | `009_frota_checklist.sql` | Lista de checagem: coluna `checklist` em `frota_plano_itens` e tabela `frota_os_checklist` (itens da OS marcados feito / não feito) | ☑ aplicado em 18/12/2026 |
 | `010_frota_agendamentos.sql` | Retorno da operação agendado: tabela `frota_agendamentos` (placa, data, status agendado / feito / cancelado, OS ligada) | ☑ aplicado em 18/12/2026 |
 | `011_frota_checagem_diaria.sql` | Checagem diária das máquinas pelo celular: `frota_checagem_qr` (código do QR de cada máquina) e `frota_checagens` (itens OK/problema, fotos, horímetro, OS corretiva) | ☑ aplicado em 18/12/2026 |
+| `012_frota_checagem_matricula.sql` | Checagem diária: colunas `matricula`, `foto_operador` e `foto_operador_tipo` em `frota_checagens` (quem fez = matrícula + foto) | ☐ a aplicar |
