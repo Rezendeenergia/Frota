@@ -65,11 +65,12 @@ export async function subirArquivo(caminho, bytes, tipo, { bucket = BUCKET, subs
   });
 }
 /** Envia ao navegador um arquivo do bucket (o bucket é privado). */
-export async function enviarArquivo(res, caminho, tipo, nome, bucket = BUCKET) {
+/** Manda o arquivo privado para o navegador: aberto na tela ou, com `baixar`, como download. */
+export async function enviarArquivo(res, caminho, tipo, nome, bucket = BUCKET, { baixar = false } = {}) {
   const arq = await sb(`/storage/v1/object/${bucket}/${caminho.split('/').map(q).join('/')}`, { raw: true });
   res.setHeader('Content-Type', tipo || 'application/octet-stream');
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.setHeader('Content-Disposition', `inline; filename="${nome}.${TIPOS_ARQUIVO[tipo] || 'bin'}"`);
+  res.setHeader('Content-Disposition', `${baixar ? 'attachment' : 'inline'}; filename="${nome}.${TIPOS_ARQUIVO[tipo] || 'bin'}"`);
   res.send(Buffer.from(await arq.arrayBuffer()));
 }
 

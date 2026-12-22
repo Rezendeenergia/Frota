@@ -19,7 +19,7 @@ import {
 } from './frotaComum.js';
 import { ehSolicitante, recusar } from './acessos.js';
 import { carregarLocacao } from './locacaoCustosFixos.js';
-import { montarIdentificacao } from './veiculoId.js';
+import { montarIdentificacao, carregarIdentificacao } from './veiculoId.js';
 import { carregarPlano } from './planoManutencao.js';
 
 const BUCKET_DOCS = 'frota-docs';
@@ -28,6 +28,16 @@ const DIAS_AVISO_LIC = 30;
 
 export const codigoDe = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const podeEditar = ehSolicitante;
+
+/** Nome do PDF baixado: CRLV-<TAG>-<placa>, só com letras, números e traço. */
+export function nomeArquivoCrlv(tag, codigo) {
+  const limpo = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const partes = [limpo(tag), limpo(codigo)].filter(Boolean);
+  // TAG igual à placa (ou que já traz a placa) não precisa repetir.
+  if (partes.length === 2 && partes[0].includes(partes[1])) partes.pop();
+  return ['CRLV', ...partes].join('-');
+}
 
 function diasAte(iso, hoje) {
   if (!iso) return null;
@@ -269,12 +279,16 @@ export function registrarVeiculos(r, autenticar) {
     } catch (err) { falha(res, err, 'abrir a ficha'); }
   });
 
+  // ?baixar=1 baixa o PDF com a TAG e a placa no nome (para imprimir e deixar no veículo).
   r.get('/veiculos/:codigo/crlv', autenticar, async (req, res) => {
     try {
       const codigo = codigoDe(req.params.codigo);
       const [c] = (await sb(`/rest/v1/frota_veiculos?codigo=eq.${q(codigo)}&select=crlv_path`)) || [];
       if (!c?.crlv_path) return res.status(404).json({ erro: 'Este veículo não tem CRLV anexado.' });
-      await enviarArquivo(res, c.crlv_path, 'application/pdf', `crlv-${codigo}`, BUCKET_DOCS);
+      const baixar = req.query.baixar === '1';
+      // Sem a TAG o download continua, só com a placa no nome.
+      const tag = baixar ? await carregarIdentificacao().then((i) => i.porPlaca.get(codigo)?.tag).catch(() => null) : null;
+      await enviarArquivo(res, c.crlv_path, 'application/pdf', baixar ? nomeArquivoCrlv(tag, codigo) : `crlv-${codigo}`, BUCKET_DOCS, { baixar });
     } catch (err) { falha(res, err, 'abrir o CRLV'); }
   });
 

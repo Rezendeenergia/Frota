@@ -309,6 +309,7 @@ async function abrirFichaVeiculo(codigo) {
       ${linha('Licenciamento vence', _veChipLic(v))}${linha('Valor NF/FIPE', v.valorNfFipe != null ? moeda(v.valorNfFipe) : '')}
       ${linha('CRLV', v.temCrlv ? `<a href="/api/frota/veiculos/${encodeURIComponent(v.codigo)}/crlv" target="_blank" rel="noopener">Abrir PDF</a>` : '')}
     </div>
+    ${v.temCrlv ? `<p><a class="g-btn" href="/api/frota/veiculos/${encodeURIComponent(v.codigo)}/crlv?baixar=1" download>Baixar CRLV</a></p>` : ''}
     ${f.podeEditar ? `<details class="ve-editar"><summary>Editar documentos</summary>
       <form id="veFormDoc" class="ve-form">
         <label>RENAVAM<input name="renavam" value="${esc(v.renavam || '')}" inputmode="numeric"></label>
