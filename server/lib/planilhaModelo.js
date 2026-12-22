@@ -62,6 +62,7 @@ const sim = (v) => /^(s|sim|x|1|true|verdadeiro|yes)$/.test(norm(v));
  */
 export function lerLinhas(linhas, medida = 'horas') {
   const avisos = [];
+  let diarias = 0;
   // Cabeçalho: primeira linha (até a 15ª) que tenha a coluna de serviço.
   let cab = -1; let mapa = {};
   for (let r = 0; r < Math.min(linhas.length, 15) && cab < 0; r++) {
@@ -104,12 +105,19 @@ export function lerLinhas(linhas, medida = 'horas') {
     if (mapa.tipo !== undefined) it.tipo = tipoCelula(l[mapa.tipo]);
     if (mapa.grupo !== undefined) it.grupo = String(l[mapa.grupo] ?? '').trim().slice(0, 80) || null;
     if (mapa.unico !== undefined) it.unico = sim(l[mapa.unico]);
+    // De 24 h para baixo (as de 10 h do fabricante) é checagem diária, não serviço do plano.
+    const h = it.intervalo_horas || 0; const d = it.intervalo_dias || 0;
+    if (it.tipo === 'preventiva' && !it.intervalo_km && ((h > 0 && h <= 24 && (!d || d <= 1)) || (!h && d === 1))) {
+      it.tipo = 'diaria';
+      diarias++;
+    }
     if (it.tipo === 'preventiva' && !it.intervalo_horas && !it.intervalo_km && !it.intervalo_dias) {
       avisos.push(`Linha ${r + 1} (${servico}): sem intervalo; preencha na tela antes de salvar.`);
     }
     itens.push(it);
     if (itens.length >= 300) { avisos.push('Li só os primeiros 300 serviços.'); break; }
   }
+  if (diarias) avisos.push(`${diarias} serviço(s) de 10 h (todo dia) marcados como Checagem diária: vão para o celular do operador, não para o plano.`);
   if (!itens.length) avisos.push('A planilha não tem serviços abaixo do cabeçalho.');
   return { itens, avisos };
 }

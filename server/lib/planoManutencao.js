@@ -292,6 +292,8 @@ function validarItem(c, { parcial = false } = {}) {
   if (c.checklist !== undefined) dados.checklist = limparChecklist(c.checklist);
   if (!dados.intervalo_km && !dados.intervalo_horas && !dados.intervalo_dias)
     erros.push('Informe pelo menos um intervalo (KM, horas ou dias).');
+  else if (ehDiaria(dados))
+    erros.push('Serviço de 10 h (todo dia) é checagem diária: cadastre no modelo da máquina como “Checagem diária”, não no plano.');
   if (c.ultima_data) {
     dados.ultima_data = dataIso(c.ultima_data);
     if (!dados.ultima_data) erros.push('Data da última execução inválida.');
@@ -320,13 +322,12 @@ export function limparChecklist(v) {
 }
 
 /**
- * Linhas do checklist de uma OS gerada pelo plano. Cada serviço entra com a
- * sua lista (ou ele mesmo, se não tiver lista). Se algum serviço veio de um
- * modelo, entram também as "quando necessário" do modelo, para a revisão olhar
- * a máquina inteira. As checagens diárias ficam fora: o operador faz todo dia
- * pelo celular (checagemDiaria.js).
+ * Linhas do checklist de uma OS gerada pelo plano: só os serviços da revisão
+ * (cada um com a sua lista, ou ele mesmo se não tiver lista). Os itens
+ * "quando necessário" do modelo não entram sozinhos (o gestor inclui na OS se
+ * precisar) e as checagens diárias ficam só no celular (checagemDiaria.js).
  */
-export function montarChecklistOs(itens, modeloItens = []) {
+export function montarChecklistOs(itens) {
   const linhas = []; const vistos = new Set();
   const add = (item, grupo) => {
     const k = `${grupo}|${item}`.toLowerCase();
@@ -338,27 +339,30 @@ export function montarChecklistOs(itens, modeloItens = []) {
     if (lista.length) lista.forEach((x) => add(x, it.servico));
     else add(it.servico, 'Serviços do plano');
   }
-  for (const mi of modeloItens) {
-    if (mi.tipo === 'diaria') continue;
-    add(mi.servico, 'Verificar conforme o estado');
-  }
   return linhas;
 }
 
 /** Grava o checklist da OS (antes do SQL 009 só avisa no log). */
 export async function gravarChecklistOs(osId, itens) {
   try {
-    const modelos = [...new Set(itens.map((i) => i.modelo_id).filter(Boolean))];
-    const extras = modelos.length
-      ? ((await sb(`/rest/v1/frota_plano_modelo_itens?modelo_id=in.(${modelos.join(',')})&tipo=eq.condicao&select=servico,tipo&order=ordem.asc`)) || [])
-      : [];
-    const linhas = montarChecklistOs(itens, extras).map((l) => ({ ...l, os_id: osId }));
+    const linhas = montarChecklistOs(itens).map((l) => ({ ...l, os_id: osId }));
     if (linhas.length) await sb('/rest/v1/frota_os_checklist', { method: 'POST', body: linhas });
     return linhas.length;
   } catch (e) {
     console.warn('[plano] checklist da OS não gravado:', e?.message || e);
     return 0;
   }
+}
+
+/**
+ * Serviço que se repete a cada 24 h ou menos (as de 10 h do fabricante) é
+ * checagem diária: fica no celular do operador, não vira serviço do plano.
+ */
+export const LIMITE_DIARIA_HORAS = 24;
+export function ehDiaria(it) {
+  const h = Number(it?.intervalo_horas) || 0; const d = Number(it?.intervalo_dias) || 0;
+  if (Number(it?.intervalo_km)) return false;
+  return (h > 0 && h <= LIMITE_DIARIA_HORAS && (!d || d <= 1)) || (!h && d === 1);
 }
 
 // ---------------- Alerta por e-mail ----------------
@@ -607,6 +611,7 @@ function validarModelo(c) {
     };
     if (tipo === 'preventiva' && !it.intervalo_km && !it.intervalo_horas && !it.intervalo_dias)
       erros.push(`${servico}: informe o intervalo (KM, horas ou dias).`);
+    if (it.tipo === 'preventiva' && ehDiaria(it)) it.tipo = 'diaria'; // 10 h = checagem diária
     if (Number.isInteger(Number(x.id)) && Number(x.id) > 0) it.id = Number(x.id);
     itens.push(it);
   });
