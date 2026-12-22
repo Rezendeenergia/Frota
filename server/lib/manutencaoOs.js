@@ -1,12 +1,13 @@
 // Ordens de serviço (OS) de manutenção, em etapas:
 //   cotacao   → OS aberta (inserção feita); recebe cotações e espera aprovação
-//   pagamento → cotação aprovada; falta o pedido de pagamento
-//   execucao  → pagamento pedido ao financeiro; serviço em andamento
+//   pagamento → cotação aprovada; o pedido de pagamento sai sozinho e espera o financeiro
+//   execucao  → pagamento registrado; serviço em andamento
 //   concluida → veículo liberado; entra no histórico/BI
 //   cancelada
 //
 // Banco: frota_os, frota_os_cotacoes, frota_os_historico no Supabase Abast
-// (database/004_frota_os.sql). Anexos no bucket privado frota-notas, pasta os/.
+// (database/004_frota_os.sql; obras, peças, pedido de 9 dígitos e cadastro de
+// fornecedores no 013_frota_compras_os.sql). Anexos no bucket privado frota-notas, pasta os/.
 //
 // Quem faz cada etapa vem do Portal Rezende (acessos.js): solicitante, cotacao,
 // aprovacao e pagamento. Com o controle desligado no portal, valem as variáveis
@@ -21,11 +22,12 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {
-  sb, q, texto, dataIso, numero, hojeSantarem, placaLimpa, listaEmails, permitido,
+  sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, placaLimpa, listaEmails, permitido,
   lerArquivoBase64, subirArquivo, enviarArquivo, enviarEmail, htmlEmail, moedaBr, dataBr,
 } from './frotaComum.js';
+import { METODOS_PAGAMENTO, lerFaixas, lerFornecedores, podeCadastrar } from './cadastros.js';
+import { situacaoCotacoes, validarObras } from './comprasRegras.js';
 import { identificar, placaDe } from './veiculoId.js';
-import { FORMAS_PAGAMENTO } from './comprasRua.js';
 import { acessoCompleto, aprovador, ehSolicitante, exigir, modoAcessos, pessoasComCargo, recusar, temCargo } from './acessos.js';
 
 export const TIPOS_OS = ['corretiva', 'preventiva', 'preditiva'];
@@ -122,6 +124,66 @@ async function atualizar(id, statusEsperado, dados) {
   return os;
 }
 
+const TEM_LETRA = /[a-z0-9]/i;
+
+/** Texto das obras para e-mail e histórico: "440000001 (60%), 440000002 (40%)". */
+export function textoObras(os) {
+  if (os.obras?.length) return os.obras.map((o) => (os.obras.length > 1 ? `${o.numero} (${String(o.percentual).replace('.', ',')}%)` : o.numero)).join(', ');
+  return os.sem_obra ? `Sem obra · ${os.centro_custo || '—'}` : 'A definir';
+}
+
+/** Confere as obras no cadastro e guarda as peças novas nele. `antes` = OS como estava (obra já usada continua valendo). */
+async function prepararInsercao(dados, por, antes = null) {
+  if (dados.obras?.length) {
+    const cad = (await sb(`/rest/v1/frota_obras?numero=in.(${dados.obras.map((o) => o.numero).join(',')})&select=numero,ativa`)) || [];
+    const jaUsadas = new Set((antes?.obras || []).map((o) => o.numero));
+    for (const { numero: n } of dados.obras) {
+      const o = cad.find((x) => x.numero === n);
+      if (!o) throw erroUso(`A obra ${n} não está no cadastro. Confira o número ou inclua em Cadastros › Obras.`);
+      if (!o.ativa && !jaUsadas.has(n)) throw erroUso(`A obra ${n} está encerrada. Se ela voltou, ative em Cadastros › Obras.`);
+    }
+  }
+  if (dados.pecas.length) {
+    const cad = await sb('/rest/v1/rpc/frota_cadastrar_pecas', { method: 'POST', body: { p_nomes: dados.pecas.map((p) => p.nome), p_por: por } });
+    dados.pecas = dados.pecas.map((p, i) => {
+      const c = cad.find((x) => Number(x.ordem) === i + 1);
+      return { peca_id: c.peca_id, nome: c.nome, quantidade: p.quantidade };
+    });
+  }
+  return dados;
+}
+
+/** O que falta para a OS poder ir à aprovação (lista vazia = pode). Vale ao pedir e ao aprovar. */
+export function pendenciasAprovacao(os, cotacoes, faixas) {
+  const falta = [];
+  if (!cotacoes.length) falta.push('Inclua pelo menos uma cotação antes de pedir aprovação.');
+  else {
+    const s = situacaoCotacoes(cotacoes, faixas);
+    if (s.faltam) falta.push(`A maior cotação é de ${moedaBr(s.maior)}: são necessárias cotações de ${s.minimo} fornecedores diferentes e há ${s.fornecedores}.`);
+  }
+  if (!os.obras?.length && !os.sem_obra) falta.push('Informe a obra da OS em "Corrigir dados".');
+  return falta;
+}
+
+function somarDias(dia, n) {
+  const d = new Date(`${dia}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Fornecedores conhecidos das peças pedidas na OS, com o último preço de cada peça. */
+async function sugestoesDe(os) {
+  const ids = [...new Set((os.pecas || []).map((p) => p.peca_id))];
+  if (!ids.length) return [];
+  const linhas = (await sb(`/rest/v1/frota_fornecedor_pecas?peca_id=in.(${ids.join(',')})&select=peca_id,ultimo_preco,ultimo_em,fornecedor:frota_fornecedores!inner(id,nome,ativo)&fornecedor.ativo=is.true&limit=1000`)) || [];
+  const porForn = new Map();
+  for (const l of linhas) {
+    if (!porForn.has(l.fornecedor.id)) porForn.set(l.fornecedor.id, { id: l.fornecedor.id, nome: l.fornecedor.nome, pecas: [] });
+    porForn.get(l.fornecedor.id).pecas.push({ peca_id: l.peca_id, preco: l.ultimo_preco, em: l.ultimo_em });
+  }
+  return [...porForn.values()].sort((a, b) => b.pecas.length - a.pecas.length || a.nome.localeCompare(b.nome, 'pt-BR')).slice(0, 10);
+}
+
 /** Valida a etapa 1 (inserção). */
 export function validarInsercao(c, hoje = hojeSantarem()) {
   const erros = [];
@@ -138,11 +200,23 @@ export function validarInsercao(c, hoje = hojeSantarem()) {
   const h = numero(c.horimetro);
   if (Number.isNaN(h) || (h !== null && (h < 0 || h > 1_000_000))) erros.push('Horímetro inválido.');
   else hor = h;
+  const semObra = c.sem_obra === true;
+  const { obras, erro: erroObra } = semObra ? { obras: [] } : validarObras(c.obras);
+  if (erroObra) erros.push(erroObra);
+  else if (!semObra && !obras.length) erros.push('Informe a obra (ou marque que a OS não é de obra).');
+  const centro = texto(c.centro_custo, 80);
+  if (semObra && !centro) erros.push('Diga o setor que paga esta OS (ex.: Diretoria).');
+  const pecas = [].concat(c.pecas || []).slice(0, 50)
+    .map((p) => ({ nome: texto(p?.nome, 150), quantidade: numero(p?.quantidade) ?? 1 })).filter((p) => p.nome);
+  if (pecas.some((p) => !(p.quantidade > 0 && p.quantidade <= 100000))) erros.push('Quantidade de peça inválida.');
+  if (pecas.some((p) => !TEM_LETRA.test(p.nome))) erros.push('Nome de peça inválido.');
   return {
     erros,
     dados: {
       placa, tipo, descricao, data_entrada: data, km: kmV, horimetro: hor,
-      centro_custo: texto(c.centro_custo, 80) || null,
+      obras: semObra ? null : obras, sem_obra: semObra, pecas,
+      // Com obra, o centro de custo antigo da OS fica como estava (não é enviado).
+      ...(semObra ? { centro_custo: centro } : {}),
       oficina: texto(c.oficina, 150) || null,
     },
   };
@@ -152,7 +226,7 @@ async function avisar(tipo, os, base, extra = {}) {
   const link = `${base}/frota?aba=manutencao&sub=os&os=${os.id}`;
   const veic = await identificar(os.placa);
   const linhas = [
-    ['OS', os.numero], ...veic.linhas, ['Tipo', os.tipo], ['Centro de custo', os.centro_custo || '—'],
+    ['OS', os.numero], ['Pedido de compra', os.pedido_numero], ...veic.linhas, ['Tipo', os.tipo], ['Obra', textoObras(os)],
     ['Descrição', os.descricao],
   ];
   if (tipo === 'aprovacao') {
@@ -169,13 +243,12 @@ async function avisar(tipo, os, base, extra = {}) {
   }
   if (tipo === 'pagamento') {
     linhas.push(['Fornecedor', os.fornecedor], ['Valor', moedaBr(os.valor_aprovado)]);
-    // No portal o aviso sai na aprovação, antes de o financeiro preencher estes dados.
-    if (os.forma_pagamento) linhas.push(['Forma de pagamento', os.forma_pagamento], ['Vencimento', dataBr(os.vencimento) || '—'], ['Nota fiscal', os.numero_nf || '—']);
+    linhas.push(['Forma de pagamento', os.forma_pagamento || 'falta no cadastro do fornecedor'], ['Vencimento', dataBr(os.vencimento) || '—']);
     linhas.push(['Aprovado por', os.aprovado_por || '—']);
     return enviarEmail({
       para: financeiro(),
       tipo: 'os_pagamento',
-      assunto: `Pedido de pagamento: ${os.numero} · ${os.fornecedor} · ${moedaBr(os.valor_aprovado)}`,
+      assunto: `Pedido de pagamento ${os.pedido_numero}: ${os.numero} · ${os.fornecedor} · ${moedaBr(os.valor_aprovado)}`,
       html: htmlEmail(`Pedido de pagamento — ${os.numero}`, linhas, link, 'Abrir a OS'),
     });
   }
@@ -199,21 +272,23 @@ export function registrarOs(r, autenticar) {
   // Listas para os formulários.
   r.get('/os/opcoes', autenticar, async (req, res) => {
     try {
-      const [veiculos, fornOs, fornManut, fornRua] = await Promise.all([
+      const [veiculos, forn, pecas, obras, faixas] = await Promise.all([
         sb('/rest/v1/vehicles?select=plate,model,brand,sector,km,status&order=plate.asc&limit=2000'),
-        sb('/rest/v1/frota_os_cotacoes?select=fornecedor&limit=5000').catch(() => []),
-        sb('/rest/v1/frota_manut_registros?select=fornecedor&fornecedor=not.is.null&limit=5000').catch(() => []),
-        sb('/rest/v1/frota_compras_rua?select=fornecedor&limit=5000').catch(() => []),
+        sbTodos('/rest/v1/frota_fornecedores?ativo=is.true&select=id,nome&order=nome.asc,id.asc'),
+        sbTodos('/rest/v1/frota_pecas?ativo=is.true&select=nome&order=nome.asc,id.asc'),
+        sbTodos('/rest/v1/frota_obras?ativa=is.true&select=numero,descricao,municipio&order=numero.asc'),
+        lerFaixas(),
       ]);
       const ativos = (veiculos || []).filter((v) => v.plate && String(v.status || '').toLowerCase() !== 'inativo');
-      const fornecedores = [...new Set([...(fornOs || []), ...(fornManut || []), ...(fornRua || [])]
-        .map((x) => texto(x.fornecedor, 150)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
       res.json({
         veiculos: ativos.map((v) => ({ placa: v.plate, modelo: [v.brand, v.model].filter(Boolean).join(' '), setor: v.sector || '', km: v.km ?? null })),
         centrosCusto: [...new Set(ativos.map((v) => texto(v.sector, 80)).filter(Boolean))].sort(),
-        fornecedores,
+        fornecedores: forn.map((f) => f.nome),
+        pecas: pecas.map((p) => p.nome),
+        obras,
+        faixasCotacao: faixas,
         tipos: TIPOS_OS,
-        formasPagamento: FORMAS_PAGAMENTO,
+        formasPagamento: METODOS_PAGAMENTO,
         podeGerir: podeGerir(req.usuario.email),
         podeCotar: podeCotar(req.usuario.email),
         podePagar: podePagar(req.usuario.email),
@@ -250,7 +325,7 @@ export function registrarOs(r, autenticar) {
       const de = dataIso(req.query.de); const ate = dataIso(req.query.ate);
       if (de) f.push(`data_entrada=gte.${de}`);
       if (ate) f.push(`data_entrada=lte.${ate}`);
-      const rows = await sb(`/rest/v1/frota_os?select=id,numero,placa,centro_custo,tipo,descricao,oficina,data_entrada,status,fornecedor,valor_aprovado,vencimento,data_conclusao,criado_por,atualizado_em&${f.join('&')}${f.length ? '&' : ''}order=data_entrada.desc,id.desc&limit=1000`);
+      const rows = await sb(`/rest/v1/frota_os?select=id,numero,pedido_numero,placa,centro_custo,obras,sem_obra,tipo,descricao,oficina,data_entrada,status,fornecedor,valor_aprovado,vencimento,data_conclusao,criado_por,atualizado_em&${f.join('&')}${f.length ? '&' : ''}order=data_entrada.desc,id.desc&limit=1000`);
       res.json({ ordens: rows || [] });
     } catch (err) { falha(res, err, 'carregar as OS'); }
   });
@@ -261,15 +336,24 @@ export function registrarOs(r, autenticar) {
       const id = idValido(req.params.id);
       const [os, cotacoes, hist] = await Promise.all([
         carregarOs(id),
-        sb(`/rest/v1/frota_os_cotacoes?os_id=eq.${id}&select=id,fornecedor,valor,prazo_dias,obs,anexo_tipo,criado_por,criado_em&order=valor.asc,id.asc`),
+        sb(`/rest/v1/frota_os_cotacoes?os_id=eq.${id}&select=id,fornecedor_id,fornecedor,valor,prazo_dias,obs,itens,anexo_tipo,criado_por,criado_em&order=valor.asc,id.asc`),
         sb(`/rest/v1/frota_os_historico?os_id=eq.${id}&select=em,por,acao,detalhe&order=em.asc,id.asc`),
       ]);
-      const [compras, checklist] = await Promise.all([
+      const cotando = os.status === 'cotacao';
+      const verPagamento = os.status === 'pagamento' && podeCadastrar(req.usuario.email);
+      const [compras, checklist, sugestoes, faixas, fornecedores] = await Promise.all([
         sb(`/rest/v1/frota_compras_rua?os_id=eq.${id}&select=id,data_compra,descricao,fornecedor,valor,status`).catch(() => []),
         sb(`/rest/v1/frota_os_checklist?os_id=eq.${id}&select=*&order=ordem.asc,id.asc`).catch(() => null), // null = falta o SQL 009
+        cotando ? sugestoesDe(os) : [],
+        cotando ? lerFaixas() : null,
+        verPagamento ? lerFornecedores([os.fornecedor_id]) : null,
       ]);
       delete os.nf_path;
-      res.json({ os, cotacoes: cotacoes || [], historico: hist || [], compras: compras || [], checklist });
+      res.json({
+        os, cotacoes: cotacoes || [], historico: hist || [], compras: compras || [], checklist, sugestoes,
+        regraCotacao: cotando ? situacaoCotacoes(cotacoes || [], faixas) : null,
+        fornecedorPagamento: fornecedores?.get(os.fornecedor_id) || null,
+      });
     } catch (err) { falha(res, err, 'abrir a OS'); }
   });
 
@@ -280,11 +364,12 @@ export function registrarOs(r, autenticar) {
       const veic = await placaDe(req.body?.placa); // aceita a TAG no lugar da placa
       if (veic.erro) erros.push(veic.erro); else dados.placa = veic.placa;
       if (erros.length) return res.status(400).json({ erro: erros.join(' '), erros });
+      await prepararInsercao(dados, req.usuario.email);
       const [os] = await sb('/rest/v1/frota_os?select=*', {
         method: 'POST', headers: { Prefer: 'return=representation' },
         body: { ...dados, criado_por: req.usuario.email },
       });
-      await historico(os.id, req.usuario.email, 'Abriu a OS', `${os.tipo} · ${os.descricao.slice(0, 120)}`);
+      await historico(os.id, req.usuario.email, 'Abriu a OS', `${os.tipo} · obra: ${textoObras(os)} · ${os.descricao.slice(0, 120)}`);
       console.log(`[os] ${os.numero} aberta por ${req.usuario.email}`);
       res.status(201).json({ os });
     } catch (err) { falha(res, err, 'abrir a OS'); }
@@ -298,8 +383,11 @@ export function registrarOs(r, autenticar) {
       const veic = await placaDe(req.body?.placa); // aceita a TAG no lugar da placa
       if (veic.erro) erros.push(veic.erro); else dados.placa = veic.placa;
       if (erros.length) return res.status(400).json({ erro: erros.join(' '), erros });
+      const antes = await carregarOs(id);
+      await prepararInsercao(dados, req.usuario.email, antes);
       const os = await atualizar(id, ['cotacao', 'pagamento', 'execucao'], dados);
-      await historico(id, req.usuario.email, 'Corrigiu os dados da OS');
+      const mudouObra = textoObras(antes) !== textoObras(os);
+      await historico(id, req.usuario.email, 'Corrigiu os dados da OS', mudouObra ? `obra: ${textoObras(antes)} → ${textoObras(os)}` : null);
       res.json({ os });
     } catch (err) { falha(res, err, 'salvar a OS'); }
   });
@@ -312,10 +400,16 @@ export function registrarOs(r, autenticar) {
       if (os.status !== 'cotacao') throw erroUso('Só dá para incluir cotação antes da aprovação.');
       const c = req.body || {};
       const fornecedor = texto(c.fornecedor, 150);
-      const valor = numero(c.valor);
+      const itens = [].concat(c.itens || []).slice(0, 50)
+        .map((i) => ({ nome: texto(i?.nome, 150), quantidade: numero(i?.quantidade) ?? 1, valor_unitario: numero(i?.valor_unitario) }))
+        .filter((i) => i.nome);
+      const soma = itens.reduce((s, i) => s + i.quantidade * (i.valor_unitario || 0), 0);
+      const valor = numero(c.valor) ?? (soma || null); // total em branco = soma das peças
       const prazo = numero(c.prazo_dias);
       const erros = [];
-      if (!fornecedor) erros.push('Informe o fornecedor.');
+      if (itens.some((i) => !TEM_LETRA.test(i.nome) || !(i.quantidade > 0 && i.quantidade <= 100000)
+        || Number.isNaN(i.valor_unitario) || (i.valor_unitario !== null && i.valor_unitario < 0))) erros.push('Confira a quantidade e o preço das peças.');
+      if (!TEM_LETRA.test(fornecedor)) erros.push('Informe o fornecedor.');
       if (valor === null || Number.isNaN(valor) || valor <= 0) erros.push('Informe o valor da cotação.');
       if (Number.isNaN(prazo) || (prazo !== null && (prazo < 0 || prazo > 365))) erros.push('Prazo inválido.');
       let anexo = null;
@@ -329,14 +423,17 @@ export function registrarOs(r, autenticar) {
         anexo_path = `os/${os.numero}/cotacao_${crypto.randomBytes(6).toString('hex')}.${anexo.ext}`;
         await subirArquivo(anexo_path, anexo.bytes, anexo.tipo);
       }
-      const [cot] = await sb('/rest/v1/frota_os_cotacoes?select=id,fornecedor,valor,prazo_dias,obs,anexo_tipo,criado_por,criado_em', {
-        method: 'POST', headers: { Prefer: 'return=representation' },
+      // Uma operação só no banco: grava a cotação e guarda fornecedor, peças e preços no cadastro.
+      const cot = await sb('/rest/v1/rpc/frota_incluir_cotacao', {
+        method: 'POST',
         body: {
-          os_id: id, fornecedor, valor: Math.round(valor * 100) / 100, prazo_dias: prazo === null ? null : Math.round(prazo),
-          obs: texto(c.obs, 500) || null, anexo_path, anexo_tipo: anexo?.tipo || null, criado_por: req.usuario.email,
+          p: {
+            os_id: id, fornecedor, valor: Math.round(valor * 100) / 100, prazo_dias: prazo === null ? null : Math.round(prazo),
+            obs: texto(c.obs, 500) || null, anexo_path, anexo_tipo: anexo?.tipo || null, itens, por: req.usuario.email,
+          },
         },
       });
-      await historico(id, req.usuario.email, 'Incluiu cotação', `${fornecedor} · ${moedaBr(cot.valor)}`);
+      await historico(id, req.usuario.email, 'Incluiu cotação', `${cot.fornecedor} · ${moedaBr(cot.valor)}`);
       res.status(201).json({ cotacao: cot });
     } catch (err) { falha(res, err, 'incluir a cotação'); }
   });
@@ -370,8 +467,9 @@ export function registrarOs(r, autenticar) {
       const id = idValido(req.params.id);
       const os = await carregarOs(id);
       if (os.status !== 'cotacao') throw erroUso('Esta OS não está esperando aprovação.');
-      const cotacoes = (await sb(`/rest/v1/frota_os_cotacoes?os_id=eq.${id}&select=fornecedor,valor,prazo_dias&order=valor.asc`)) || [];
-      if (!cotacoes.length) throw erroUso('Inclua pelo menos uma cotação antes de pedir aprovação.');
+      const cotacoes = (await sb(`/rest/v1/frota_os_cotacoes?os_id=eq.${id}&select=fornecedor_id,fornecedor,valor,prazo_dias&order=valor.asc`)) || [];
+      const falta = pendenciasAprovacao(os, cotacoes, await lerFaixas());
+      if (falta.length) throw erroUso(falta.join(' '));
       const base = `${req.protocol}://${req.get('host')}`;
       let enviado = false;
       try { enviado = await avisar('aprovacao', os, base, { cotacoes }); }
@@ -386,22 +484,31 @@ export function registrarOs(r, autenticar) {
     try {
       if (!podeAprovar(req.usuario.email)) return recusar(res, 'Você não está na lista de quem aprova cotações.');
       const id = idValido(req.params.id); const cid = idValido(req.body?.cotacao_id);
-      const [c] = (await sb(`/rest/v1/frota_os_cotacoes?id=eq.${cid}&os_id=eq.${id}&select=id,fornecedor,valor`)) || [];
+      const [atual, cotacoes, faixas] = await Promise.all([
+        carregarOs(id), sb(`/rest/v1/frota_os_cotacoes?os_id=eq.${id}&select=id,fornecedor_id,fornecedor,valor`), lerFaixas(),
+      ]);
+      const c = (cotacoes || []).find((x) => x.id === cid);
       if (!c) throw erroUso('Cotação não encontrada.', 404);
       if (!podeAprovar(req.usuario.email, Number(c.valor)))
         throw erroUso(`Você aprova até ${moedaBr(alcadaDe(req.usuario.email).limite)}. Acima disso, peça a quem tem alçada maior, como a Presidência.`, 403);
+      const falta = pendenciasAprovacao(atual, cotacoes, faixas);
+      if (falta.length) throw erroUso(falta.join(' '));
+      // O pedido de pagamento sai junto com a aprovação, já com o que o cadastro do fornecedor sabe.
+      const forn = (await lerFornecedores([c.fornecedor_id])).get(c.fornecedor_id);
       const os = await atualizar(id, 'cotacao', {
-        status: 'pagamento', cotacao_aprovada_id: c.id, fornecedor: c.fornecedor, valor_aprovado: c.valor,
+        status: 'pagamento', cotacao_aprovada_id: c.id, fornecedor_id: c.fornecedor_id, fornecedor: c.fornecedor, valor_aprovado: c.valor,
+        forma_pagamento: forn?.forma_pagamento || null,
+        vencimento: forn?.prazo_pagamento_dias == null ? null : somarDias(hojeSantarem(), forn.prazo_pagamento_dias),
         aprovado_por: req.usuario.email, aprovado_em: new Date().toISOString(),
       });
       await historico(id, req.usuario.email, 'Aprovou a cotação', `${c.fornecedor} · ${moedaBr(c.valor)}${texto(req.body?.obs, 300) ? ` · ${texto(req.body.obs, 300)}` : ''}`);
-      // Por cargo, é o financeiro que registra o pagamento: avisa que a OS chegou para ele.
-      if (modoAcessos() === 'portal') avisarSemTravar('pagamento', os, req);
+      await historico(id, 'sistema', 'Gerou o pedido de pagamento', `pedido ${os.pedido_numero} · enviado ao financeiro`);
+      avisarSemTravar('pagamento', os, req);
       res.json({ os });
     } catch (err) { falha(res, err, 'aprovar a cotação'); }
   });
 
-  // Etapa 3: pedido de pagamento (vai por e-mail ao financeiro).
+  // Etapa 3: o financeiro registra o pagamento.
   r.post('/os/:id/pagamento', autenticar, pagador, json, async (req, res) => {
     try {
       const id = idValido(req.params.id);
@@ -410,7 +517,7 @@ export function registrarOs(r, autenticar) {
       const c = req.body || {};
       const erros = [];
       const forma = texto(c.forma_pagamento, 60);
-      if (!FORMAS_PAGAMENTO.includes(forma)) erros.push('Escolha a forma de pagamento.');
+      if (!METODOS_PAGAMENTO.includes(forma)) erros.push('Escolha a forma de pagamento.');
       const venc = c.vencimento ? dataIso(c.vencimento) : null;
       if (c.vencimento && !venc) erros.push('Vencimento inválido.');
       let nf = null;
@@ -426,11 +533,16 @@ export function registrarOs(r, autenticar) {
         ...(nf_path ? { nf_path, nf_tipo: nf.tipo } : {}),
         pagamento_por: req.usuario.email, pagamento_em: new Date().toISOString(),
       });
-      await historico(id, req.usuario.email, modoAcessos() === 'portal' ? 'Registrou o pagamento' : 'Pediu o pagamento', `${forma}${venc ? ` · vence ${dataBr(venc)}` : ''}`);
-      if (modoAcessos() !== 'portal') avisarSemTravar('pagamento', os, req); // por cargo, o aviso já saiu na aprovação
+      await historico(id, req.usuario.email, 'Registrou o pagamento', `${forma}${venc ? ` · vence ${dataBr(venc)}` : ''}`);
+      // Fornecedor ainda sem método no cadastro: aprende com este pagamento.
+      if (os.fornecedor_id) {
+        await sb(`/rest/v1/frota_fornecedores?id=eq.${os.fornecedor_id}&forma_pagamento=is.null`, {
+          method: 'PATCH', body: { forma_pagamento: forma, pagamento_alterado_por: req.usuario.email, pagamento_alterado_em: new Date().toISOString() },
+        }).catch((e) => console.warn('[os] método do fornecedor não guardado:', e?.message || e));
+      }
       delete os.nf_path;
       res.json({ os });
-    } catch (err) { falha(res, err, 'pedir o pagamento'); }
+    } catch (err) { falha(res, err, 'registrar o pagamento'); }
   });
 
   r.get('/os/:id/nf', autenticar, async (req, res) => {

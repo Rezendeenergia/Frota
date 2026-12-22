@@ -213,7 +213,7 @@ let abaAtiva = (() => {
   return a && /^[a-z]{3,20}$/.test(a) ? a : 'indicadores';
 })();
 // Abas que não dependem de /api/frota/dados (abrem na hora, sem esperar a planilha).
-const ABAS_SEM_DADOS = new Set(['compras', 'manutencao', 'veiculos', 'aprovacoes', 'pagamentos']);
+const ABAS_SEM_DADOS = new Set(['compras', 'manutencao', 'veiculos', 'aprovacoes', 'pagamentos', 'cadastros']);
 // Dados detalhados de abastecimento (carregados da rota /abastecimento-detalhado)
 let _abastDetalhado = null;
 let _abastDetalhadoPeriodo = null;
@@ -344,6 +344,7 @@ async function iniciar() {
 
   // Aprovações e Pagamentos no menu, para quem tem o cargo
   filasIniciar(eu.telas);
+  document.querySelector('.nav-item[data-aba="cadastros"]').hidden = !eu.telas?.cadastros;
 
   // Botão sair
   document.getElementById('btnSair').addEventListener('click', async () => {
@@ -442,6 +443,7 @@ const TITULOS_ABA = {
   compras:      'Manutenção',
   aprovacoes:   'Aprovações',
   pagamentos:   'Pagamentos',
+  cadastros:    'Cadastros',
 };
 
 function trocarAba(nome) {
@@ -475,6 +477,7 @@ function renderizarAba(nome) {
   else if (nome === 'abastecimento') { renderAbastecimento(); return; }
   else if (nome === 'medicao') { renderMedicao(); return; }
   else if (nome === 'manutencao') { renderManutencaoAbas(); return; }
+  else if (nome === 'cadastros') { renderCadastros(); return; }
   else if (nome === 'aprovacoes' || nome === 'pagamentos') { renderFila(nome); return; }
   else if (nome === 'compras') { renderManutencaoAbas('compras'); return; }
 }

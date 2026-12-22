@@ -16,9 +16,12 @@ server/
     ├── sharepoint.js            # Microsoft Graph (planilhas do SharePoint, e-mail)
     ├── locacaoCustosFixos.js    # Contratos de locação vindos do Custos Fixos (desligado: LOCACAO_DO_FINANCEIRO)
     ├── veiculoId.js             # TAG, placa, modelo e cor de cada veículo; troca TAG por placa
+    ├── cadastros.js            # Fornecedores, peças, obras, regra de cotações e rateio por obra
+    ├── comprasRegras.js        # Cotações mínimas por faixa e divisão do valor entre obras (sem banco)
+    ├── planilhaObras.js        # Lê o Planejador de Obras (.xlsx)
     └── comprasRua.js, manutencaoOs.js, planoManutencao.js, medicao.js, frotaComum.js
 public/
-└── frota.html, frota-login.html, frota.js, compras-rua.js, manutencao-os.js, plano-manutencao.js, medicao.js
+└── frota.html, frota-login.html, frota.js, compras-rua.js, manutencao-os.js, plano-manutencao.js, cadastros.js, medicao.js
 ```
 
 ## Variáveis de ambiente básicas
@@ -123,12 +126,20 @@ A aba **Manutenção** tem sub-abas: **Painel** (gráficos da planilha importada
 
 Etapas de cada OS:
 
-1. **Inserção:** placa, centro de custo (sugere o setor do veículo), KM e horímetro (sugere o último informado no abastecimento), tipo (corretiva, preventiva, preditiva), data de entrada, oficina e descrição. A OS recebe o número `OS-AAAA-NNNN`.
-2. **Cotação:** um ou mais fornecedores com valor, prazo e orçamento anexado (foto ou PDF). "Pedir aprovação por e-mail" manda as cotações para quem aprova. Ao aprovar uma cotação, a OS passa para o pagamento.
-3. **Pedido de pagamento:** forma de pagamento, vencimento, nº e anexo da nota fiscal. Vai por e-mail para o grupo do financeiro (`FROTA_EMAIL_FINANCEIRO`).
+1. **Inserção:** veículo (TAG ou placa), **obra** (uma ou várias, com a parte de cada uma), KM e horímetro (sugere o último informado no abastecimento), tipo (corretiva, preventiva, preditiva), data de entrada, oficina, descrição e peças pedidas (opcional). A OS recebe o número `OS-AAAA-NNNN` e o **pedido de compra** de 9 dígitos.
+2. **Cotação:** fornecedores com valor (ou o preço de cada peça, que o sistema soma), prazo e orçamento anexado (foto ou PDF). A tela mostra quem já vendeu as peças pedidas e por quanto. "Pedir aprovação por e-mail" só funciona com o mínimo de cotações da faixa. Ao aprovar uma cotação, a OS passa para o pagamento.
+3. **Pagamento:** o pedido nasce sozinho na aprovação e cai na tela **Pagamentos**, com pedido, fornecedor, valor, obra, método e vencimento (dia da aprovação + prazo do fornecedor) vindos do cadastro. O financeiro também recebe o e-mail na aprovação. O sistema **não movimenta dinheiro**: o financeiro paga e registra a forma, o nº e o anexo da nota fiscal. Se os dados de pagamento do fornecedor mudarem depois da aprovação, a tela avisa.
 4. **Conclusão:** data e KM de saída (não aceita KM menor que o de entrada).
 
 Também dá para **corrigir os dados** ou **cancelar** (com motivo) enquanto a OS está aberta. Tudo fica na **linha do tempo** da OS.
+
+**Obra e rateio:** a obra substitui o centro de custo (o que já estava gravado em `frota_os.centro_custo` continua lá). Várias obras dividem a OS por %, somando 100%; sem %, divide por igual. "Não é de obra (sede, diretoria)" pede o setor. OS aberta pelo plano ou pela checagem diária nasce sem obra, e o servidor cobra antes da aprovação. A sub-aba **Rateio por obra** (`GET /api/frota/rateio`) soma o valor aprovado por obra no período, com CSV; compras da rua não entram, porque não têm obra.
+
+**Pedido de compra (9 dígitos):** um por OS e um por compra da rua, da mesma sequência (`frota_pedido_seq`, a partir de 100000001), então nunca se repete.
+
+**Cotações mínimas:** até R$ 200, 1; até R$ 500, 2; acima, 3. Quem decide a faixa é a **maior** cotação da OS, e duas do mesmo fornecedor contam como uma. O servidor confere ao pedir a aprovação e de novo ao aprovar. As faixas mudam na tela Cadastros › Regra de cotações, só por quem aprova qualquer valor ou é super admin no portal (`frota_config`).
+
+**Cadastros** (`/frota?aba=cadastros`, `server/lib/cadastros.js`, tela `public/cadastros.js`): fornecedores (CNPJ, contato, método, dados e prazo de pagamento, o que se compra dele), peças (quem vende e o último preço), obras e regra de cotações. Fornecedor e peça usados numa OS ou cotação são guardados sozinhos, sem repetir por acento, maiúscula ou pontuação (`frota_chave`). As obras vêm do Planejador de Obras da operação, em "Atualizar pela planilha": inclui e atualiza pelo número (coluna NOTA), nunca apaga, e só as não encerradas aparecem ao abrir a OS. Quem mexe: solicitantes, compradores, financeiro e super admin.
 
 **Telas Aprovações e Pagamentos** (`server/lib/filasOs.js`, `public/filas-os.js`, rota `GET /api/frota/filas`): ficam no menu e em botões no alto dos Indicadores, com a quantidade esperando. *Aprovações* (`/frota?aba=aprovacoes`) mostra as OS com aprovação pedida, com todas as cotações e o botão Aprovar nas que cabem no limite da pessoa. *Pagamentos* (`/frota?aba=pagamentos`) mostra as OS aprovadas esperando o financeiro. Só aparecem para quem tem o cargo; super admin do portal vê as duas, mas só aprova ou paga se também tiver o cargo. Com o controle por cargo desligado, valem as variáveis `FROTA_*`.
 
@@ -157,7 +168,7 @@ Continuam abertos a qualquer pessoa logada: consultar, lançar compra da rua, in
 
 E-mails só saem com `FROTA_EMAIL_REMETENTE` configurado e o app do Azure com permissão Mail.Send.
 
-**Banco:** aplicar `database/004_frota_os.sql` (depois do 003) no Supabase Abast. Rotas: `GET /api/frota/os/opcoes`, `GET /api/frota/os/ultimo-km?placa=`, `GET /api/frota/os`, `GET /api/frota/os/:id`, `POST /api/frota/os`, `POST /api/frota/os/:id/{editar,cotacoes,pedir-aprovacao,aprovar,pagamento,concluir,cancelar}`, `POST /api/frota/os/:id/cotacoes/:cid/remover`, `GET /api/frota/os/:id/cotacoes/:cid/anexo`, `GET /api/frota/os/:id/nf`.
+**Banco:** aplicar `database/004_frota_os.sql` (depois do 003) e `database/013_frota_compras_os.sql` no Supabase Abast. O 013 precisa estar aplicado **antes** de publicar este código. Rotas: `GET /api/frota/os/opcoes`, `GET /api/frota/os/ultimo-km?placa=`, `GET /api/frota/os`, `GET /api/frota/os/:id`, `POST /api/frota/os`, `POST /api/frota/os/:id/{editar,cotacoes,pedir-aprovacao,aprovar,pagamento,concluir,cancelar}`, `POST /api/frota/os/:id/cotacoes/:cid/remover`, `GET /api/frota/os/:id/cotacoes/:cid/anexo`, `GET /api/frota/os/:id/nf`.
 
 ## Plano de manutenção (sub-aba "Plano de manutenção" da Manutenção em `/frota`)
 

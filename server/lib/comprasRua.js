@@ -101,7 +101,7 @@ const podeConferir = (email) => temCargo('solicitante', 'FROTA_CONFERENTES', ema
 async function avisarPorEmail(reg, linkBase) {
   const veic = await identificar(reg.placa);
   const linhas = [
-    ...veic.linhas, ['Data', dataBr(reg.data_compra)], ['Categoria', reg.categoria],
+    ['Pedido de compra', reg.pedido_numero], ...veic.linhas, ['Data', dataBr(reg.data_compra)], ['Categoria', reg.categoria],
     ['O que foi comprado', reg.descricao], ['Fornecedor', reg.fornecedor + (reg.cidade ? ` (${reg.cidade})` : '')],
     ['Valor', moedaBr(reg.valor)], ['Pagamento', reg.forma_pagamento], ['KM', reg.km ?? '—'],
     ['Nota', reg.numero_nota || '—'], ['Lançado por', reg.criado_por_nome || reg.criado_por_email],
@@ -115,7 +115,7 @@ async function avisarPorEmail(reg, linkBase) {
 }
 
 // ---------------- Rotas ----------------
-const CAMPOS = 'id,criado_em,criado_por_email,criado_por_nome,data_compra,placa,categoria,km,fornecedor,cidade,descricao,valor,forma_pagamento,numero_nota,foto_tipo,status,conferido_por,conferido_em,obs_conferencia,os_numero';
+const CAMPOS = 'id,pedido_numero,criado_em,criado_por_email,criado_por_nome,data_compra,placa,categoria,km,fornecedor,cidade,descricao,valor,forma_pagamento,numero_nota,foto_tipo,status,conferido_por,conferido_em,obs_conferencia,os_numero';
 
 function falha(res, err, contexto) {
   console.error(`[compras-rua] ${contexto}:`, err?.message || err);
