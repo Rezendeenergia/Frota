@@ -14,8 +14,9 @@ import { ConfidentialClientApplication } from '@azure/msal-node';
 import { fetchFrota } from './frotaService.js';
 import { fetchAbastecimento } from './abastecimentoService.js';
 import { registrarComprasRua } from './comprasRua.js';
-import { registrarOs } from './manutencaoOs.js';
+import { registrarOs, telasDe } from './manutencaoOs.js';
 import { registrarIndicadoresGestao } from './indicadoresGestao.js';
+import { registrarFilas } from './filasOs.js';
 import { registrarPlano } from './planoManutencao.js';
 import { registrarVeiculos } from './veiculos.js';
 import { registrarChecagem } from './checagemDiaria.js';
@@ -185,6 +186,7 @@ export function criarRouterFrota() {
   // Ordens de serviço de manutenção (anexos de orçamento e NF).
   registrarOs(r, autenticar);
   // Plano de manutenção (preventivas) e alerta diário.
+  registrarFilas(r, autenticar);
   registrarPlano(r, autenticar);
   // Resumo da gestão da manutenção para a aba Indicadores.
   registrarIndicadoresGestao(r, autenticar);
@@ -199,7 +201,7 @@ export function criarRouterFrota() {
     const s = verificar(lerCookie(req, COOKIE));
     if (!s) return res.status(401).json({ erro: 'Sem sessão.' });
     await atualizarAcessos();
-    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e) });
+    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e), telas: telasDe(s.e) });
   });
 
   // Iniciar login Microsoft

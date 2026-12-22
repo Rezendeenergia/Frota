@@ -213,7 +213,7 @@ let abaAtiva = (() => {
   return a && /^[a-z]{3,20}$/.test(a) ? a : 'indicadores';
 })();
 // Abas que não dependem de /api/frota/dados (abrem na hora, sem esperar a planilha).
-const ABAS_SEM_DADOS = new Set(['compras', 'manutencao', 'veiculos']);
+const ABAS_SEM_DADOS = new Set(['compras', 'manutencao', 'veiculos', 'aprovacoes', 'pagamentos']);
 // Dados detalhados de abastecimento (carregados da rota /abastecimento-detalhado)
 let _abastDetalhado = null;
 let _abastDetalhadoPeriodo = null;
@@ -334,6 +334,9 @@ async function iniciar() {
     elCargos.textContent = eu.cargos.map((c) => rotulos[c] || c).join(' · ') || 'Só consulta';
   }
 
+  // Aprovações e Pagamentos no menu, para quem tem o cargo
+  filasIniciar(eu.telas);
+
   // Botão sair
   document.getElementById('btnSair').addEventListener('click', async () => {
     try {
@@ -414,6 +417,7 @@ function mostrarErroGlobal(msg) {
        <span style="color:var(--texto)">${esc(msg)}</span>
        <button onclick="carregarDados(true)" style="margin-top:.5rem;padding:.4rem 1rem;border-radius:6px;border:1px solid var(--linha-forte);background:var(--sup);cursor:pointer;font:600 .9rem Barlow,sans-serif;color:var(--laranja-texto);">Tentar novamente</button>
      </div>`;
+  filasAvisoEntrada();
 }
 
 // ------------------------------------------------------------------ //
@@ -428,6 +432,8 @@ const TITULOS_ABA = {
   medicao:      'Medição do posto',
   manutencao:   'Manutenção',
   compras:      'Manutenção',
+  aprovacoes:   'Aprovações',
+  pagamentos:   'Pagamentos',
 };
 
 function trocarAba(nome) {
@@ -455,12 +461,13 @@ function renderizarAba(nome) {
   const spin = document.getElementById('carregando');
   if (spin) spin.style.display = 'none';
 
-  if (nome === 'indicadores') { el.innerHTML = htmlIndicadores(dadosGlobais); renderGestaoIndicadores(); }
+  if (nome === 'indicadores') { el.innerHTML = htmlIndicadores(dadosGlobais); filasAvisoEntrada(); renderGestaoIndicadores(); }
   else if (nome === 'veiculos') { renderVeiculos(); return; }
   else if (nome === 'locacao') el.innerHTML = htmlLocacao(dadosGlobais);
   else if (nome === 'abastecimento') { renderAbastecimento(); return; }
   else if (nome === 'medicao') { renderMedicao(); return; }
   else if (nome === 'manutencao') { renderManutencaoAbas(); return; }
+  else if (nome === 'aprovacoes' || nome === 'pagamentos') { renderFila(nome); return; }
   else if (nome === 'compras') { renderManutencaoAbas('compras'); return; }
 }
 

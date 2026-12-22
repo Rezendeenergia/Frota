@@ -49,9 +49,9 @@ function htmlGestao(d) {
   const cards = `
     <div class="indicadores-grid">
       ${!plano.erro ? _gCard('Plano: vencidos', plano.vencidos ?? 0, plano.vencidos ? 'alerta' : '', `${plano.proximos ?? 0} chegando · ${plano.total ?? 0} itens`, '/frota?aba=manutencao&sub=plano') : ''}
-      ${!os.erro ? _gCard('OS para aprovar', paraAprovar.length, paraAprovar.length ? 'laranja' : '', paraAprovar.length ? moeda(os.valorParaAprovar) + ' (menor cotação)' : 'nenhuma esperando', '/frota?aba=manutencao&sub=os') : ''}
+      ${!os.erro ? _gCard('OS para aprovar', paraAprovar.length, paraAprovar.length ? 'laranja' : '', paraAprovar.length ? moeda(os.valorParaAprovar) + ' (menor cotação)' : 'nenhuma esperando', _filasTelas.aprovacoes ? '/frota?aba=aprovacoes' : '/frota?aba=manutencao&sub=os') : ''}
       ${!os.erro ? _gCard('OS em cotação', emCotacao.length, '', 'ainda sem pedido de aprovação', '/frota?aba=manutencao&sub=os') : ''}
-      ${!os.erro ? _gCard('Aprovadas sem pagamento', pagamento.length, pagamento.length ? 'laranja' : '', 'falta o pedido ao financeiro', '/frota?aba=manutencao&sub=os') : ''}
+      ${!os.erro ? _gCard('Aprovadas sem pagamento', pagamento.length, pagamento.length ? 'laranja' : '', 'falta o pedido ao financeiro', _filasTelas.pagamentos ? '/frota?aba=pagamentos' : '/frota?aba=manutencao&sub=os') : ''}
       ${!compras.erro ? _gCard('Compras a conferir', compras.aConferir ?? 0, compras.aConferir ? 'laranja' : '', compras.aConferir ? moeda(compras.valor) + (compras.maisAntiga ? ' · desde ' + _gDataBr(compras.maisAntiga) : '') : 'tudo conferido', '/frota?aba=compras') : ''}
       ${!emails.erro ? _gCard('E-mails enviados', emails.total ?? 0, emails.falhas ? 'alerta' : '', `últimos ${emails.dias || 30} dias${emails.falhas ? ` · ${emails.falhas} com falha` : ''}`) : ''}
     </div>`;

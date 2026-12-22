@@ -118,6 +118,8 @@ Etapas de cada OS:
 
 Também dá para **corrigir os dados** ou **cancelar** (com motivo) enquanto a OS está aberta. Tudo fica na **linha do tempo** da OS.
 
+**Telas Aprovações e Pagamentos** (`server/lib/filasOs.js`, `public/filas-os.js`, rota `GET /api/frota/filas`): ficam no menu e em botões no alto dos Indicadores, com a quantidade esperando. *Aprovações* (`/frota?aba=aprovacoes`) mostra as OS com aprovação pedida, com todas as cotações e o botão Aprovar nas que cabem no limite da pessoa. *Pagamentos* (`/frota?aba=pagamentos`) mostra as OS aprovadas esperando o financeiro. Só aparecem para quem tem o cargo; super admin do portal vê as duas, mas só aprova ou paga se também tiver o cargo. Com o controle por cargo desligado, valem as variáveis `FROTA_*`.
+
 **Quem pode o quê** é definido por cargo no **Portal Rezende**, em Acessos › Central da Frota (`server/lib/acessos.js`). Uma pessoa pode ter vários cargos; quem não tem cargo só consulta:
 
 | Cargo no portal | Para quê |

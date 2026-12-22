@@ -25,14 +25,14 @@ import {
   lerArquivoBase64, subirArquivo, enviarArquivo, enviarEmail, htmlEmail, moedaBr, dataBr,
 } from './frotaComum.js';
 import { FORMAS_PAGAMENTO } from './comprasRua.js';
-import { aprovador, ehSolicitante, exigir, modoAcessos, pessoasComCargo, recusar, temCargo } from './acessos.js';
+import { acessoCompleto, aprovador, ehSolicitante, exigir, modoAcessos, pessoasComCargo, recusar, temCargo } from './acessos.js';
 
 export const TIPOS_OS = ['corretiva', 'preventiva', 'preditiva'];
 export const STATUS_OS = ['cotacao', 'pagamento', 'execucao', 'concluida', 'cancelada'];
 
 const podeGerir = ehSolicitante;
 const podeCotar = (email) => temCargo('cotacao', 'FROTA_GESTORES', email);
-const podePagar = (email) => temCargo('pagamento', 'FROTA_GESTORES', email);
+export const podePagar = (email) => temCargo('pagamento', 'FROTA_GESTORES', email);
 
 // Alçada. No portal, cada aprovador tem o próprio limite (vazio = qualquer valor).
 // Nas variáveis antigas: até FROTA_LIMITE_APROVACAO (R$) aprova quem está em
@@ -75,6 +75,12 @@ function aprovadoresPara(valor) {
 function financeiro() {
   const grupo = listaEmails(process.env.FROTA_EMAIL_FINANCEIRO);
   return grupo.length ? grupo : pessoasComCargo('pagamento').map((p) => p.email);
+}
+
+/** Telas de fila que aparecem no menu da pessoa (super admin do portal vê todas). */
+export function telasDe(email) {
+  const completo = acessoCompleto(email);
+  return { aprovacoes: completo || podeAprovar(email), pagamentos: completo || podePagar(email) };
 }
 
 function erroUso(msg, status = 400) {

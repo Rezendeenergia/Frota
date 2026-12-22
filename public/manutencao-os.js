@@ -36,7 +36,7 @@ function renderManutencaoAbas(subPedida) {
     </div>
     <div id="manutSub"></div>`;
   el.querySelectorAll('[data-msub]').forEach((b) => b.addEventListener('click', () => {
-    _os.aberta = null;
+    _os.aberta = null; _os.origem = null;
     renderManutencaoAbas(b.dataset.msub);
   }));
 
@@ -70,6 +70,7 @@ const _os = {
   detalhe: null,     // { os, cotacoes, historico, compras }
   editando: false,
   ocupado: false,
+  origem: null,      // 'aprovacoes' ou 'pagamentos': fila de onde a pessoa veio (filas-os.js)
 };
 
 const _OS_ETAPAS = [
@@ -154,7 +155,7 @@ async function renderOs(idInicial) {
 // ---------------- Lista ----------------
 
 function _osLista() {
-  _os.aberta = null; _os.detalhe = null; _os.editando = false;
+  _os.origem = null; _os.aberta = null; _os.detalhe = null; _os.editando = false;
   _osUrl();
   const alvo = document.getElementById('manutSub');
   const fl = _os.filtros;
@@ -502,7 +503,7 @@ function _osDesenharDetalhe() {
 
   document.getElementById('manutSub').innerHTML = `
     <div class="os-topo">
-      <button class="cr-btn peq" id="osVoltar">← Lista</button>
+      <button class="cr-btn peq" id="osVoltar">← ${_os.origem ? esc(TITULOS_ABA[_os.origem]) : 'Lista'}</button>
       <h3>${esc(os.numero)} · ${esc(os.placa)}</h3>
       <span class="cr-chip ${st.classe}">${esc(st.rotulo)}</span>
       <span style="flex:1"></span>
@@ -528,7 +529,12 @@ function _osDesenharDetalhe() {
       </div>
     </div>`;
 
-  document.getElementById('osVoltar').addEventListener('click', _osLista);
+  document.getElementById('osVoltar').addEventListener('click', () => {
+    const fila = _os.origem;
+    if (!fila) { _osLista(); return; }
+    _os.origem = null; _os.aberta = null;
+    trocarAba(fila);
+  });
   document.getElementById('osEditar')?.addEventListener('click', () => _osFormInsercao(os));
   document.getElementById('osCancelar')?.addEventListener('click', async (e) => {
     const motivo = prompt(`Motivo do cancelamento da ${os.numero}:`);
