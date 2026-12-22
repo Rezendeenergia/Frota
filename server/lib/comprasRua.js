@@ -20,9 +20,10 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {
-  sb, q, texto, dataIso, numero, hojeSantarem, enviarEmail, htmlEmail, permitido,
+  sb, q, texto, dataIso, numero, hojeSantarem, enviarEmail, htmlEmail,
   moedaBr, dataBr, BUCKET, TIPOS_ARQUIVO, MAX_ARQUIVO,
 } from './frotaComum.js';
+import { recusar, temCargo } from './acessos.js';
 
 const TABELA = 'frota_compras_rua';
 
@@ -93,7 +94,7 @@ export function validarCompra(c, hoje = hojeSantarem()) {
   };
 }
 
-const podeConferir = (email) => permitido('FROTA_CONFERENTES', email);
+const podeConferir = (email) => temCargo('solicitante', 'FROTA_CONFERENTES', email);
 
 // ---------------- E-mail de aviso (opcional) ----------------
 async function avisarPorEmail(reg, linkBase) {
@@ -216,7 +217,7 @@ export function registrarComprasRua(r, autenticar) {
   // Conferir / recusar / voltar para "a conferir".
   r.post('/compras-rua/:id/conferir', autenticar, express.json(), async (req, res) => {
     try {
-      if (!podeConferir(req.usuario.email)) return res.status(403).json({ erro: 'Só o setor de frota pode conferir lançamentos.' });
+      if (!podeConferir(req.usuario.email)) return recusar(res, 'Só o setor de frota pode conferir lançamentos.');
       const id = Number(req.params.id);
       const status = String(req.body?.status || '');
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ erro: 'Lançamento inválido.' });

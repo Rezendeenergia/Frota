@@ -326,6 +326,14 @@ async function iniciar() {
   const elAvatar = document.getElementById('sidebarAvatar');
   if (elAvatar) elAvatar.textContent = (nome.trim()[0] || '?').toUpperCase();
 
+  // Cargos definidos no Portal Rezende (só com o controle por cargo ligado)
+  const elCargos = document.getElementById('sidebarCargos');
+  if (elCargos && eu.modoAcessos === 'indisponivel') elCargos.textContent = 'Acessos indisponíveis';
+  else if (elCargos && eu.cargos) {
+    const rotulos = { solicitante: 'Solicitante', cotacao: 'Cotação', aprovacao: 'Aprovação', pagamento: 'Pagamento' };
+    elCargos.textContent = eu.cargos.map((c) => rotulos[c] || c).join(' · ') || 'Só consulta';
+  }
+
   // Botão sair
   document.getElementById('btnSair').addEventListener('click', async () => {
     try {
@@ -1769,7 +1777,7 @@ function configurarManutencao() {
       } catch (errSrv) {
         console.error('[manut] erro ao salvar no servidor:', errSrv?.message);
         if (status) status.textContent =
-          `⚠ Exibido localmente mas não foi possível salvar no servidor. Tente novamente.`;
+          `⚠ Exibido só nesta tela, não foi salvo no servidor: ${errSrv?.message || 'tente novamente.'}`;
       }
     } catch (err) {
       if (status) status.textContent = '✗ Erro ao ler arquivo';
@@ -1792,7 +1800,7 @@ function configurarManutencao() {
       await renderManutencao();
       configurarManutencao();
     } catch (err) {
-      if (status) status.textContent = '✗ Erro ao apagar dados no servidor.';
+      if (status) status.textContent = `✗ ${err?.message || 'Erro ao apagar dados no servidor.'}`;
       console.error('[manut] apagar:', err?.message);
     }
   });

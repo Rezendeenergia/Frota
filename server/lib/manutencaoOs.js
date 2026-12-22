@@ -8,7 +8,9 @@
 // Banco: frota_os, frota_os_cotacoes, frota_os_historico no Supabase Abast
 // (database/004_frota_os.sql). Anexos no bucket privado frota-notas, pasta os/.
 //
-// Variáveis opcionais (Render):
+// Quem faz cada etapa vem do Portal Rezende (acessos.js): solicitante, cotacao,
+// aprovacao e pagamento. Com o controle desligado no portal, valem as variáveis
+// opcionais (Render):
 //   FROTA_GESTORES          — quem abre e movimenta OS. Vazio = qualquer pessoa logada.
 //   FROTA_APROVADORES       — quem aprova a cotação. Vazio = qualquer gestor.
 //   FROTA_LIMITE_APROVACAO  — valor (R$) acima do qual só a Presidência aprova.
@@ -23,37 +25,56 @@ import {
   lerArquivoBase64, subirArquivo, enviarArquivo, enviarEmail, htmlEmail, moedaBr, dataBr,
 } from './frotaComum.js';
 import { FORMAS_PAGAMENTO } from './comprasRua.js';
+import { aprovador, ehSolicitante, exigir, modoAcessos, pessoasComCargo, recusar, temCargo } from './acessos.js';
 
 export const TIPOS_OS = ['corretiva', 'preventiva', 'preditiva'];
 export const STATUS_OS = ['cotacao', 'pagamento', 'execucao', 'concluida', 'cancelada'];
 
-const podeGerir = (email) => permitido('FROTA_GESTORES', email);
+const podeGerir = ehSolicitante;
+const podeCotar = (email) => temCargo('cotacao', 'FROTA_GESTORES', email);
+const podePagar = (email) => temCargo('pagamento', 'FROTA_GESTORES', email);
 
-// Alçada: até FROTA_LIMITE_APROVACAO (R$) aprova quem está em FROTA_APROVADORES
-// (vazio = qualquer gestor); acima do limite só a Presidência
+// Alçada. No portal, cada aprovador tem o próprio limite (vazio = qualquer valor).
+// Nas variáveis antigas: até FROTA_LIMITE_APROVACAO (R$) aprova quem está em
+// FROTA_APROVADORES (vazio = qualquer gestor); acima do limite só a Presidência
 // (FROTA_APROVADORES_PRESIDENCIA). Sem limite configurado, não há alçada.
+
+/** Valor acima do qual só aprova quem não tem limite (null = não há alçada). */
 export function limiteAprovacao() {
+  if (modoAcessos() === 'portal') {
+    const limites = pessoasComCargo('aprovacao').map((p) => p.limite).filter((l) => l !== null);
+    return limites.length ? Math.max(...limites) : null;
+  }
   const n = numero(process.env.FROTA_LIMITE_APROVACAO);
   return n === null || Number.isNaN(n) || n <= 0 ? null : n;
 }
 function ehPresidencia(email) {
   return listaEmails(process.env.FROTA_APROVADORES_PRESIDENCIA).includes(String(email || '').toLowerCase());
 }
-function podeAprovarComum(email) {
-  if (ehPresidencia(email)) return true;
-  return listaEmails(process.env.FROTA_APROVADORES).length ? permitido('FROTA_APROVADORES', email) : podeGerir(email);
+/** { limite } de quem aprova (limite null = qualquer valor) ou null para quem não aprova. */
+function alcadaDe(email) {
+  if (modoAcessos() !== 'variaveis') return aprovador(email);
+  if (ehPresidencia(email)) return { limite: null };
+  const comum = listaEmails(process.env.FROTA_APROVADORES).length ? permitido('FROTA_APROVADORES', email) : podeGerir(email);
+  return comum ? { limite: limiteAprovacao() } : null;
 }
 /** Pode aprovar uma cotação deste valor? (sem valor: pode aprovar alguma?) */
 export function podeAprovar(email, valor = null) {
-  const lim = limiteAprovacao();
-  if (valor !== null && lim !== null && valor > lim) return ehPresidencia(email);
-  return podeAprovarComum(email);
+  const alcada = alcadaDe(email);
+  return !!alcada && (valor === null || alcada.limite === null || valor <= alcada.limite);
 }
 /** Quem deve receber o pedido de aprovação para este valor. */
 function aprovadoresPara(valor) {
+  if (modoAcessos() === 'portal')
+    return pessoasComCargo('aprovacao').filter((p) => p.limite === null || valor <= p.limite).map((p) => p.email);
   const lim = limiteAprovacao();
   if (lim !== null && valor > lim) return listaEmails(process.env.FROTA_APROVADORES_PRESIDENCIA);
   return listaEmails(process.env.FROTA_APROVADORES);
+}
+/** Quem recebe o aviso de pagamento: o grupo do financeiro ou, sem ele, quem tem o cargo no portal. */
+function financeiro() {
+  const grupo = listaEmails(process.env.FROTA_EMAIL_FINANCEIRO);
+  return grupo.length ? grupo : pessoasComCargo('pagamento').map((p) => p.email);
 }
 
 function erroUso(msg, status = 400) {
@@ -139,10 +160,12 @@ async function avisar(tipo, os, base, extra = {}) {
     });
   }
   if (tipo === 'pagamento') {
-    linhas.push(['Fornecedor', os.fornecedor], ['Valor', moedaBr(os.valor_aprovado)], ['Forma de pagamento', os.forma_pagamento],
-      ['Vencimento', dataBr(os.vencimento) || '—'], ['Nota fiscal', os.numero_nf || '—'], ['Aprovado por', os.aprovado_por || '—']);
+    linhas.push(['Fornecedor', os.fornecedor], ['Valor', moedaBr(os.valor_aprovado)]);
+    // No portal o aviso sai na aprovação, antes de o financeiro preencher estes dados.
+    if (os.forma_pagamento) linhas.push(['Forma de pagamento', os.forma_pagamento], ['Vencimento', dataBr(os.vencimento) || '—'], ['Nota fiscal', os.numero_nf || '—']);
+    linhas.push(['Aprovado por', os.aprovado_por || '—']);
     return enviarEmail({
-      para: process.env.FROTA_EMAIL_FINANCEIRO,
+      para: financeiro(),
       tipo: 'os_pagamento',
       assunto: `Pedido de pagamento: ${os.numero} · ${os.fornecedor} · ${moedaBr(os.valor_aprovado)}`,
       html: htmlEmail(`Pedido de pagamento — ${os.numero}`, linhas, link, 'Abrir a OS'),
@@ -161,8 +184,9 @@ function avisarSemTravar(tipo, os, req, extra) {
  */
 export function registrarOs(r, autenticar) {
   const json = express.json({ limit: '15mb' });
-  const gestor = (req, res, next) =>
-    podeGerir(req.usuario.email) ? next() : res.status(403).json({ erro: 'Só o setor de frota pode movimentar OS.' });
+  const gestor = exigir(podeGerir, 'Só o setor de frota pode movimentar OS.');
+  const comprador = exigir(podeCotar, 'Só quem tem o cargo de Cotação pode mexer nas cotações.');
+  const pagador = exigir(podePagar, 'Só quem tem o cargo de Pagamento pode registrar o pagamento.');
 
   // Listas para os formulários.
   r.get('/os/opcoes', autenticar, async (req, res) => {
@@ -183,8 +207,11 @@ export function registrarOs(r, autenticar) {
         tipos: TIPOS_OS,
         formasPagamento: FORMAS_PAGAMENTO,
         podeGerir: podeGerir(req.usuario.email),
+        podeCotar: podeCotar(req.usuario.email),
+        podePagar: podePagar(req.usuario.email),
         podeAprovar: podeAprovar(req.usuario.email),
-        podeAprovarAcima: ehPresidencia(req.usuario.email) || limiteAprovacao() === null && podeAprovar(req.usuario.email),
+        meuLimite: alcadaDe(req.usuario.email)?.limite ?? null, // null = qualquer valor (se podeAprovar)
+        porCargo: modoAcessos() === 'portal',
         limiteAprovacao: limiteAprovacao(),
         hoje: hojeSantarem(),
       });
@@ -266,7 +293,7 @@ export function registrarOs(r, autenticar) {
   });
 
   // Etapa 2: incluir cotação (com orçamento anexado, opcional).
-  r.post('/os/:id/cotacoes', autenticar, gestor, json, async (req, res) => {
+  r.post('/os/:id/cotacoes', autenticar, comprador, json, async (req, res) => {
     try {
       const id = idValido(req.params.id);
       const os = await carregarOs(id);
@@ -302,7 +329,7 @@ export function registrarOs(r, autenticar) {
     } catch (err) { falha(res, err, 'incluir a cotação'); }
   });
 
-  r.post('/os/:id/cotacoes/:cid/remover', autenticar, gestor, async (req, res) => {
+  r.post('/os/:id/cotacoes/:cid/remover', autenticar, comprador, async (req, res) => {
     try {
       const id = idValido(req.params.id); const cid = idValido(req.params.cid);
       const os = await carregarOs(id);
@@ -325,8 +352,8 @@ export function registrarOs(r, autenticar) {
     } catch (err) { falha(res, err, 'abrir o orçamento'); }
   });
 
-  // Pede aprovação por e-mail (FROTA_APROVADORES).
-  r.post('/os/:id/pedir-aprovacao', autenticar, gestor, async (req, res) => {
+  // Pede aprovação por e-mail a quem pode aprovar o valor.
+  r.post('/os/:id/pedir-aprovacao', autenticar, comprador, async (req, res) => {
     try {
       const id = idValido(req.params.id);
       const os = await carregarOs(id);
@@ -345,23 +372,25 @@ export function registrarOs(r, autenticar) {
   // Etapa 2 → 3: aprovar uma cotação.
   r.post('/os/:id/aprovar', autenticar, json, async (req, res) => {
     try {
-      if (!podeAprovar(req.usuario.email)) throw erroUso('Você não está na lista de quem aprova cotações.', 403);
+      if (!podeAprovar(req.usuario.email)) return recusar(res, 'Você não está na lista de quem aprova cotações.');
       const id = idValido(req.params.id); const cid = idValido(req.body?.cotacao_id);
       const [c] = (await sb(`/rest/v1/frota_os_cotacoes?id=eq.${cid}&os_id=eq.${id}&select=id,fornecedor,valor`)) || [];
       if (!c) throw erroUso('Cotação não encontrada.', 404);
       if (!podeAprovar(req.usuario.email, Number(c.valor)))
-        throw erroUso(`Cotação acima de ${moedaBr(limiteAprovacao())}: só a Presidência pode aprovar.`, 403);
+        throw erroUso(`Você aprova até ${moedaBr(alcadaDe(req.usuario.email).limite)}. Acima disso, peça a quem tem alçada maior, como a Presidência.`, 403);
       const os = await atualizar(id, 'cotacao', {
         status: 'pagamento', cotacao_aprovada_id: c.id, fornecedor: c.fornecedor, valor_aprovado: c.valor,
         aprovado_por: req.usuario.email, aprovado_em: new Date().toISOString(),
       });
       await historico(id, req.usuario.email, 'Aprovou a cotação', `${c.fornecedor} · ${moedaBr(c.valor)}${texto(req.body?.obs, 300) ? ` · ${texto(req.body.obs, 300)}` : ''}`);
+      // Por cargo, é o financeiro que registra o pagamento: avisa que a OS chegou para ele.
+      if (modoAcessos() === 'portal') avisarSemTravar('pagamento', os, req);
       res.json({ os });
     } catch (err) { falha(res, err, 'aprovar a cotação'); }
   });
 
   // Etapa 3: pedido de pagamento (vai por e-mail ao financeiro).
-  r.post('/os/:id/pagamento', autenticar, gestor, json, async (req, res) => {
+  r.post('/os/:id/pagamento', autenticar, pagador, json, async (req, res) => {
     try {
       const id = idValido(req.params.id);
       const atual = await carregarOs(id);
@@ -385,8 +414,8 @@ export function registrarOs(r, autenticar) {
         ...(nf_path ? { nf_path, nf_tipo: nf.tipo } : {}),
         pagamento_por: req.usuario.email, pagamento_em: new Date().toISOString(),
       });
-      await historico(id, req.usuario.email, 'Pediu o pagamento', `${forma}${venc ? ` · vence ${dataBr(venc)}` : ''}`);
-      avisarSemTravar('pagamento', os, req);
+      await historico(id, req.usuario.email, modoAcessos() === 'portal' ? 'Registrou o pagamento' : 'Pediu o pagamento', `${forma}${venc ? ` · vence ${dataBr(venc)}` : ''}`);
+      if (modoAcessos() !== 'portal') avisarSemTravar('pagamento', os, req); // por cargo, o aviso já saiu na aprovação
       delete os.nf_path;
       res.json({ os });
     } catch (err) { falha(res, err, 'pedir o pagamento'); }

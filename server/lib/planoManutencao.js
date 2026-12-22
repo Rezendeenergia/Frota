@@ -19,9 +19,10 @@ import express from 'express';
 import { lerPlanilhaModelo, planilhaExemplo } from './planilhaModelo.js';
 import crypto from 'node:crypto';
 import {
-  sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, placaLimpa, permitido,
+  sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, placaLimpa,
   enviarEmail, escHtml, dataBr,
 } from './frotaComum.js';
+import { ehSolicitante, exigir } from './acessos.js';
 
 export const SERVICOS_SUGERIDOS = [
   'Troca de óleo do motor e filtro',
@@ -41,7 +42,7 @@ export const SERVICOS_SUGERIDOS = [
   'Extintor',
 ];
 
-const podeGerir = (email) => permitido('FROTA_GESTORES', email);
+const podeGerir = ehSolicitante;
 const DIA_MS = 86400000;
 
 function erroUso(msg, status = 400) { return Object.assign(new Error(msg), { status, uso: true }); }
@@ -403,8 +404,7 @@ function tokenValido(req) {
 
 export function registrarPlano(r, autenticar) {
   const json = express.json({ limit: '200kb' });
-  const gestor = (req, res, next) =>
-    podeGerir(req.usuario.email) ? next() : res.status(403).json({ erro: 'Só o setor de frota pode mexer no plano.' });
+  const gestor = exigir(podeGerir, 'Só o setor de frota pode mexer no plano.');
 
   // Alerta diário (chamado pelo agendador com token; ou por um gestor logado).
   r.post('/plano/alerta', async (req, res, next) => {

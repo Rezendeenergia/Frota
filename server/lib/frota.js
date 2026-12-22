@@ -19,6 +19,7 @@ import { registrarIndicadoresGestao } from './indicadoresGestao.js';
 import { registrarPlano } from './planoManutencao.js';
 import { registrarVeiculos } from './veiculos.js';
 import { registrarChecagem } from './checagemDiaria.js';
+import { atualizarAcessos, cargosDe, ehSolicitante, exigir, modoAcessos } from './acessos.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
 // ---------------- Supabase (banco Abast) ----------------
@@ -150,10 +151,11 @@ const apagarSessao = (req, res) => setCookie(req, res, COOKIE, '', 0);
 const apagarLogin  = (req, res) => setCookie(req, res, COOKIE_LOGIN, '', 0);
 
 // ---------------- Middleware de autenticação ----------------
-function autenticar(req, res, next) {
+async function autenticar(req, res, next) {
   const s = verificar(lerCookie(req, COOKIE));
   if (!s) return res.status(401).json({ erro: 'Sessão expirada. Entre novamente.' });
   req.usuario = { email: s.e, nome: s.n };
+  await atualizarAcessos(); // cargos definidos no Portal Rezende (nunca lança erro)
   next();
 }
 
@@ -193,10 +195,11 @@ export function criarRouterFrota() {
   r.use(express.json());
 
   // Verificar sessão atual
-  r.get('/eu', (req, res) => {
+  r.get('/eu', async (req, res) => {
     const s = verificar(lerCookie(req, COOKIE));
     if (!s) return res.status(401).json({ erro: 'Sem sessão.' });
-    res.json({ email: s.e, nome: s.n });
+    await atualizarAcessos();
+    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e) });
   });
 
   // Iniciar login Microsoft
@@ -285,6 +288,8 @@ export function criarRouterFrota() {
   // Manutenção — histórico persistente no Supabase
   // ------------------------------------------------------------------ //
 
+  const soFrota = exigir(ehSolicitante, 'Só o setor de frota pode mudar o histórico de manutenção.');
+
   // GET /api/frota/manut — carrega todos os registros salvos
   r.get('/manut', autenticar, async (req, res) => {
     try {
@@ -297,7 +302,7 @@ export function criarRouterFrota() {
   });
 
   // POST /api/frota/manut — salva lote de registros (ignora duplicados pela chave)
-  r.post('/manut', autenticar, express.json({ limit: '5mb' }), async (req, res) => {
+  r.post('/manut', autenticar, soFrota, express.json({ limit: '5mb' }), async (req, res) => {
     try {
       const { registros } = req.body || {};
       if (!Array.isArray(registros) || registros.length === 0) {
@@ -348,7 +353,7 @@ export function criarRouterFrota() {
   });
 
   // DELETE /api/frota/manut — apaga todos os registros (limpar histórico)
-  r.delete('/manut', autenticar, async (req, res) => {
+  r.delete('/manut', autenticar, soFrota, async (req, res) => {
     try {
       await sbFetch('/frota_manut_registros?id=gte.0', { method: 'DELETE' });
       res.json({ mensagem: 'Histórico de manutenção apagado.' });

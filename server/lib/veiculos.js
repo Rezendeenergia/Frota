@@ -15,8 +15,9 @@
 
 import express from 'express';
 import {
-  sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, permitido, subirArquivo, enviarArquivo,
+  sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, subirArquivo, enviarArquivo,
 } from './frotaComum.js';
+import { ehSolicitante, recusar } from './acessos.js';
 import { carregarLocacao } from './locacaoCustosFixos.js';
 import { carregarPlano } from './planoManutencao.js';
 
@@ -25,7 +26,7 @@ const DIAS_LOC_DESATUALIZADA = 30;
 const DIAS_AVISO_LIC = 30;
 
 export const codigoDe = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const podeEditar = (email) => permitido('FROTA_GESTORES', email);
+const podeEditar = ehSolicitante;
 
 function diasAte(iso, hoje) {
   if (!iso) return null;
@@ -291,7 +292,7 @@ export function registrarVeiculos(r, autenticar) {
   // Editar documentos e valor (setor de frota).
   r.post('/veiculos/:codigo/editar', autenticar, json, async (req, res) => {
     try {
-      if (!podeEditar(req.usuario.email)) throw erroUso('Só o setor de frota pode editar o cadastro.', 403);
+      if (!podeEditar(req.usuario.email)) return recusar(res, 'Só o setor de frota pode editar o cadastro.');
       const codigo = codigoDe(req.params.codigo);
       if (!codigo) throw erroUso('Veículo inválido.');
       const b = req.body || {};
@@ -336,7 +337,7 @@ export function registrarVeiculos(r, autenticar) {
   // Anexar/trocar o CRLV (PDF ou foto), em base64.
   r.post('/veiculos/:codigo/crlv', autenticar, express.json({ limit: '15mb' }), async (req, res) => {
     try {
-      if (!podeEditar(req.usuario.email)) throw erroUso('Só o setor de frota pode anexar o CRLV.', 403);
+      if (!podeEditar(req.usuario.email)) return recusar(res, 'Só o setor de frota pode anexar o CRLV.');
       const codigo = codigoDe(req.params.codigo);
       const tipo = String(req.body?.tipo || '').toLowerCase();
       if (tipo !== 'application/pdf') throw erroUso('O CRLV precisa ser PDF.');
@@ -356,7 +357,7 @@ export function registrarVeiculos(r, autenticar) {
   // Importação do site antigo (corpo = o index.html inteiro).
   r.post('/veiculos/importar-site', autenticar, express.text({ type: '*/*', limit: '25mb' }), async (req, res) => {
     try {
-      if (!podeEditar(req.usuario.email)) throw erroUso('Só o setor de frota pode importar.', 403);
+      if (!podeEditar(req.usuario.email)) return recusar(res, 'Só o setor de frota pode importar.');
       const html = String(req.body || '');
       let rows, docs;
       try { rows = lerConstJson(html, 'ROWS'); docs = lerConstJson(html, 'DOCS') || {}; }

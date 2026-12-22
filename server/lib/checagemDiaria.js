@@ -18,12 +18,13 @@ import express from 'express';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import {
-  sb, q, texto, numero, hojeSantarem, permitido, placaLimpa, escHtml, dataBr,
+  sb, q, texto, numero, hojeSantarem, placaLimpa, escHtml, dataBr,
   lerArquivoBase64, subirArquivo, enviarArquivo,
 } from './frotaComum.js';
+import { ehSolicitante, exigir } from './acessos.js';
 import { categoriaVeiculo } from './planoManutencao.js';
 
-const podeGerir = (email) => permitido('FROTA_GESTORES', email);
+const podeGerir = ehSolicitante;
 const DIA_MS = 86400000;
 const somarDias = (iso, dias) => new Date(Date.parse(`${iso}T12:00:00Z`) + Math.round(dias) * DIA_MS).toISOString().slice(0, 10);
 const dataOk = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
@@ -138,8 +139,7 @@ function urlBase(req) {
 export function registrarChecagem(r, autenticar) {
   const json = express.json({ limit: '200kb' });
   const jsonFotos = express.json({ limit: '25mb' });
-  const gestor = (req, res, next) =>
-    podeGerir(req.usuario.email) ? next() : res.status(403).json({ erro: 'Só o setor de frota pode fazer isso.' });
+  const gestor = exigir(podeGerir, 'Só o setor de frota pode fazer isso.');
 
   // ---------- Celular (sem login, pelo código do QR) ----------
   r.get('/checagem-publica/:token', async (req, res) => {
