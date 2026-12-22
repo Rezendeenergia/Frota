@@ -317,7 +317,7 @@ function _plCalendario() {
       <button class="cr-btn peq" id="plAnt">‹</button><b>${esc(nomeMes)}</b><button class="cr-btn peq" id="plProx">›</button>
       <button class="cr-btn peq" id="plHoje">Hoje</button>
       ${pode && _pl.dados.agendamentos !== null ? '<button class="cr-btn peq" id="plAgendarCal">+ Agendar retorno da operação</button>' : ''}
-      <span class="pl-legenda"><i class="pl-ev retorno"></i>retorno agendado <i class="pl-ev em_dia"></i>parada prevista <i class="pl-ev proximo"></i>próxima <i class="pl-ev vencido"></i>vencida <i class="pl-ev cotar"></i>cotar e comprar (50 h antes)${_pl.checagem ? ' <i class="pl-ev chk"></i>checagem diária feitas/máquinas' : ''}</span>
+      <span class="pl-legenda"><i class="pl-ev retorno"></i>retorno agendado <i class="pl-ev em_dia"></i>parada prevista <i class="pl-ev proximo"></i>próxima <i class="pl-ev vencido"></i>vencida <i class="pl-ev cotar"></i>cotar e comprar (50 h antes)${_pl.checagem ? ' <i class="pl-ev chk"></i>checagem diária feitas/veículos' : ''}</span>
     </div>
     <div id="plAgCal"></div>
     <div class="pl-cal">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => `<div class="cab">${d}</div>`).join('')}${html}</div>

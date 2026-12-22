@@ -82,9 +82,11 @@ export function categoriaVeiculo(v = {}) {
   if (['RETROESCAVADEIRA', 'TRATOR', 'ESCAVADEIRA', 'MÁQUINA', 'MAQUINA', 'GERADOR', 'PÁ CARREGADEIRA', 'PA CARREGADEIRA'].includes(tipo)
     || /ESCAVADEIRA|CARREGADEIRA|TRATOR|RETRO|MOTONIVELADORA|ROLO COMPACT|CAT 320|CAT 416|FARMALL/.test(desc)
     || /^(PC|PM|PAC|RET|TRAT|TRA)\d/.test(placa)) return 'maquina';
-  if (['CAMINHÃO', 'CAMINHAO'].includes(tipo)) return 'caminhao';
+  // Barco cadastrado com outro tipo (ex.: "SCANIA 829HP" como 4X4).
+  if (['EMBARCAÇÃO', 'EMBARCACAO'].includes(tipo) || /NAVIO|LANCHA|BALSA|\b\d+ ?HP\b/.test(`${desc} ${placa}`)) return 'embarcacao';
+  // Caminhão cadastrado com outro tipo (ex.: VW 31.280 como 4X4, Volvo NL12 como OUTRO).
+  if (['CAMINHÃO', 'CAMINHAO'].includes(tipo) || /CARGO ?\d|TECTOR|\b\d{2}\.\d{3}\b|VOLVO NL|ATEGO|ACCELO|CONSTELLATION/.test(desc)) return 'caminhao';
   if (['4X4', 'PICK UP', 'PICKUP', 'LEVE', 'MOTO', 'QUADRICICLO', 'CARRO'].includes(tipo)) return 'leve';
-  if (['EMBARCAÇÃO', 'EMBARCACAO'].includes(tipo)) return 'embarcacao';
   return 'outro';
 }
 
