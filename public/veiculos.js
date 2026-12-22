@@ -29,6 +29,12 @@ function _veUrl() {
   history.replaceState(null, '', '/frota?' + p.toString());
 }
 
+/** TAG, placa, modelo e cor; o que não está no abastecimento mostra o que houver no complemento. */
+function _veId(v) {
+  if (v.noAbast) return veicHtml(v.placa || v.codigo);
+  return `<strong>${esc(v.equipamento || v.placa || v.codigo)}</strong>${v.modelo ? `<div class="ve-sub">${esc(v.modelo)}</div>` : ''}`;
+}
+
 function _veChipLic(v) {
   if (v.lic === 'atrasado') return `<span class="chip chip-corretiva">Atrasado há ${Math.abs(v.licDias)} d</span>`;
   if (v.lic === 'vence_logo') return `<span class="chip chip-serv">Vence em ${v.licDias} d</span>`;
@@ -96,7 +102,7 @@ function _veFiltrados() {
   return _ve.dados.itens.filter((v) =>
     (!f.cat || v.categoria === f.cat) && (!f.loc || (v.localidade || '') === f.loc) &&
     (!f.prop || v.propriedade === f.prop) && (!f.setor || (v.setor || '') === f.setor) &&
-    (!q || [v.codigo, v.placa, v.equipamento, v.marca, v.modelo, v.locadora, v.renavam, v.chassi].some((x) => String(x || '').toLowerCase().includes(q))));
+    (!q || [v.codigo, v.placa, v.equipamento, v.cor, v.marca, v.modelo, v.locadora, v.renavam, v.chassi].some((x) => String(x || '').toLowerCase().includes(q))));
 }
 
 function _veOpcoes(campo, rotulo, atual) {
@@ -108,7 +114,7 @@ function _veLista(alvo) {
   const f = _ve.filtro;
   alvo.innerHTML = `
     <div class="ve-filtros">
-      <input id="veQ" type="search" placeholder="Placa, código, modelo, RENAVAM…" value="${esc(f.q)}">
+      <input id="veQ" type="search" placeholder="TAG, placa, modelo, cor, RENAVAM…" value="${esc(f.q)}">
       <select id="veCat">${_veOpcoes('categoria', 'Categoria', f.cat)}</select>
       <select id="veLoc">${_veOpcoes('localidade', 'Localidade', f.loc)}</select>
       <select id="veProp"><option value="">Propriedade: todas</option><option ${f.prop === 'PRÓPRIO' ? 'selected' : ''}>PRÓPRIO</option><option ${f.prop === 'LOCADO' ? 'selected' : ''}>LOCADO</option></select>
@@ -121,15 +127,15 @@ function _veLista(alvo) {
     document.getElementById('veTabela').innerHTML = `
       <p class="ve-sub">${rs.length} de ${_ve.dados.itens.length} itens. Clique numa linha para abrir a ficha.</p>
       <div class="tabela-wrap"><table class="ve-tab">
-        <thead><tr><th>Código / placa</th><th>Categoria</th><th>Veículo</th><th>Setor</th><th>Localidade</th><th>Propriedade</th><th style="text-align:right">Locação/mês</th><th style="text-align:right">NF/FIPE</th><th>Licenciamento</th><th>Pend.</th></tr></thead>
+        <thead><tr><th>Veículo</th><th>Categoria</th><th>Ano</th><th>Setor</th><th>Localidade</th><th>Propriedade</th>${_ve.dados.custosFixos ? '<th style="text-align:right">Locação/mês</th>' : ''}<th style="text-align:right">NF/FIPE</th><th>Licenciamento</th><th>Pend.</th></tr></thead>
         <tbody>${rs.map((v) => `<tr data-v="${esc(v.codigo)}">
-          <td><strong>${esc(v.placa || v.codigo)}</strong>${v.equipamento ? ` <span class="ve-sub">${esc(v.equipamento)}</span>` : ''}</td>
+          <td>${_veId(v)}</td>
           <td><span class="chip">${esc(v.categoria || '—')}</span></td>
-          <td>${esc([v.marca, v.modelo].filter(Boolean).join(' ') || '—')}${v.ano ? ` <span class="ve-sub">${esc(v.ano)}</span>` : ''}</td>
+          <td>${esc(v.ano || '—')}</td>
           <td>${esc(v.setor || '—')}</td>
           <td>${esc(v.localidade || '—')}</td>
           <td>${esc(v.propriedade || '—')}${v.locadora && v.propriedade === 'LOCADO' ? ` <span class="ve-sub">${esc(v.locadora)}</span>` : ''}</td>
-          <td style="text-align:right">${v.valorLocacao ? moeda(v.valorLocacao) : '—'}</td>
+          ${_ve.dados.custosFixos ? `<td style="text-align:right">${v.valorLocacao ? moeda(v.valorLocacao) : '—'}</td>` : ''}
           <td style="text-align:right">${v.valorNfFipe != null ? moeda(v.valorNfFipe) : '—'}</td>
           <td>${_veChipLic(v)}</td>
           <td>${v.pendencias.length ? `<span class="chip chip-serv" title="${esc(v.pendencias.join(' · '))}">${v.pendencias.length}</span>` : ''}</td>
@@ -145,9 +151,9 @@ function _veLista(alvo) {
 
 function _veCsv(rs) {
   const cols = [
-    ['Código', 'codigo'], ['Placa', 'placa'], ['Equipamento', 'equipamento'], ['Categoria', 'categoria'], ['Marca', 'marca'], ['Modelo', 'modelo'],
+    ['TAG', 'equipamento'], ['Placa', 'placa'], ['Marca', 'marca'], ['Modelo', 'modelo'], ['Cor', 'cor'], ['Código', 'codigo'], ['Categoria', 'categoria'],
     ['Ano', 'ano'], ['Ano modelo', 'anoModelo'], ['Setor', 'setor'], ['Localidade', 'localidade'], ['Propriedade', 'propriedade'], ['Locadora', 'locadora'],
-    ['Locação R$/mês', 'valorLocacao'], ['Valor NF/FIPE', 'valorNfFipe'], ['RENAVAM', 'renavam'], ['Chassi', 'chassi'], ['UF', 'uf'],
+    ...(_ve.dados.custosFixos ? [['Locação R$/mês', 'valorLocacao']] : []), ['Valor NF/FIPE', 'valorNfFipe'], ['RENAVAM', 'renavam'], ['Chassi', 'chassi'], ['UF', 'uf'],
     ['Licenciamento vence', 'licenciamentoVence'], ['Rastreador', 'rastreador'], ['Pendências', 'pendencias'],
   ];
   const cel = (x) => {
@@ -180,11 +186,11 @@ function _veVencimentos(alvo) {
     </div>
     <div class="secao"><h3 class="secao-titulo">Licenciamento (${comData.length} com data)</h3>
       <div class="tabela-wrap"><table class="ve-tab">
-        <thead><tr><th>Placa</th><th>Veículo</th><th>Último exercício pago</th><th>Vence</th><th>Situação</th><th>CRLV</th></tr></thead>
-        <tbody>${comData.map((v) => `<tr data-v="${esc(v.codigo)}"><td><strong>${esc(v.placa || v.codigo)}</strong></td><td>${esc([v.marca, v.modelo].filter(Boolean).join(' ') || '—')}</td>
+        <thead><tr><th>Veículo</th><th>Categoria</th><th>Último exercício pago</th><th>Vence</th><th>Situação</th><th>CRLV</th></tr></thead>
+        <tbody>${comData.map((v) => `<tr data-v="${esc(v.codigo)}"><td>${_veId(v)}</td><td>${esc(v.categoria || '—')}</td>
           <td>${esc(v.crlvExercicio || '—')}</td><td>${_veData(v.licenciamentoVence)}</td><td>${_veChipLic(v)}</td><td>${v.temCrlv ? 'PDF' : '—'}</td></tr>`).join('')}</tbody>
       </table></div>
-      ${aConfirmar.length ? `<p class="ve-sub">${aConfirmar.length} placas sem data de licenciamento: ${aConfirmar.map((v) => esc(v.placa)).join(', ')}.</p>` : ''}
+      ${aConfirmar.length ? `<p class="ve-sub">${aConfirmar.length} placas sem data de licenciamento: ${aConfirmar.map((v) => esc(veicCurto(v.placa))).join(', ')}.</p>` : ''}
     </div>`;
   alvo.querySelectorAll('tr[data-v]').forEach((tr) => tr.addEventListener('click', () => abrirFichaVeiculo(tr.dataset.v)));
 }
@@ -206,8 +212,8 @@ function _veLocalidades(alvo) {
     <div class="secao"><h3 class="secao-titulo">Para atualizar (${desat.length})</h3>
       <p class="ve-sub">Sem localidade, nunca confirmada na Central ou sem atualizar há mais de 30 dias. Abra a ficha para informar onde o veículo está; cada mudança fica no histórico com data e autor.</p>
       <div class="tabela-wrap"><table class="ve-tab">
-        <thead><tr><th>Código / placa</th><th>Veículo</th><th>Localidade</th><th>Atualizada</th><th>Por</th></tr></thead>
-        <tbody>${desat.map((v) => `<tr data-v="${esc(v.codigo)}"><td><strong>${esc(v.placa || v.codigo)}</strong></td><td>${esc([v.categoria, v.marca, v.modelo].filter(Boolean).join(' · '))}</td>
+        <thead><tr><th>Veículo</th><th>Categoria</th><th>Localidade</th><th>Atualizada</th><th>Por</th></tr></thead>
+        <tbody>${desat.map((v) => `<tr data-v="${esc(v.codigo)}"><td>${_veId(v)}</td><td>${esc(v.categoria || '—')}</td>
           <td>${esc(v.localidade || '—')}</td><td>${v.localidadeEm ? `há ${v.localidadeDias} dias` : 'nunca na Central'}</td><td class="ve-sub">${esc(v.localidadePor || '—')}</td></tr>`).join('')}</tbody>
       </table></div>
     </div>`;
@@ -223,13 +229,13 @@ function _veLocalidades(alvo) {
 function _vePendencias(alvo) {
   const it = _ve.dados.itens.filter((v) => v.pendencias.length);
   const tipos = {};
-  for (const v of it) for (const p of v.pendencias) { const k = p.replace(/ há \d+ dias$/, '').replace(/^Documento: .*/, 'Documento com observação'); tipos[k] = (tipos[k] || 0) + 1; }
+  for (const v of it) for (const p of v.pendencias) { const k = p.replace(/ há \d+ dias$/, '').replace(/^Documento: .*/, 'Documento com observação').replace(/^TAG .* repetida.*/, 'TAG repetida'); tipos[k] = (tipos[k] || 0) + 1; }
   alvo.innerHTML = `
     <div class="secao"><h3 class="secao-titulo">Pendências de cadastro (${it.length} itens)</h3>
       <div class="g-plano-resumo">${Object.entries(tipos).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="chip">${esc(k)}: ${n}</span>`).join('')}</div>
       <div class="tabela-wrap"><table class="ve-tab">
-        <thead><tr><th>Código / placa</th><th>Veículo</th><th>O que falta</th></tr></thead>
-        <tbody>${it.map((v) => `<tr data-v="${esc(v.codigo)}"><td><strong>${esc(v.placa || v.codigo)}</strong></td><td>${esc([v.categoria, v.marca, v.modelo].filter(Boolean).join(' · '))}</td>
+        <thead><tr><th>Veículo</th><th>Categoria</th><th>O que falta</th></tr></thead>
+        <tbody>${it.map((v) => `<tr data-v="${esc(v.codigo)}"><td>${_veId(v)}</td><td>${esc(v.categoria || '—')}</td>
           <td>${v.pendencias.map((p) => `<span class="chip chip-serv ve-pend">${esc(p)}</span>`).join(' ')}</td></tr>`).join('')}</tbody>
       </table></div>
     </div>`;
@@ -286,12 +292,12 @@ async function abrirFichaVeiculo(codigo) {
   const statusOs = { cotacao: 'Em cotação', pagamento: 'Aprovada, falta pagamento', execucao: 'Em execução', concluida: 'Concluída', cancelada: 'Cancelada' };
   el.innerHTML = `<div class="ve-fundo"><div class="ve-painel" role="dialog" aria-label="Ficha do veículo">
     <button class="ve-fechar" type="button" aria-label="Fechar">✕</button>
-    <h2 class="ve-titulo">${esc(v.placa || v.codigo)} <span class="ve-sub">${esc([v.categoria, v.marca, v.modelo].filter(Boolean).join(' · '))}</span></h2>
+    <h2 class="ve-titulo">${_veId(v)}</h2>
     ${v.pendencias.length ? `<div class="g-plano-resumo">${v.pendencias.map((p) => `<span class="chip chip-serv">${esc(p)}</span>`).join('')}</div>` : ''}
 
     <h3 class="secao-titulo">Cadastro</h3>
     <div class="ve-grade">
-      ${linha('Equipamento', esc(v.equipamento))}${linha('Setor', esc(v.setor))}${linha('Propriedade', esc(v.propriedade))}
+      ${linha('TAG', esc(v.equipamento))}${linha('Placa', esc(v.placa))}${linha('Categoria', esc(v.categoria))}${linha('Setor', esc(v.setor))}${linha('Propriedade', esc(v.propriedade))}
       ${linha('Ano / modelo', esc([v.ano, v.anoModelo].filter(Boolean).join(' / ')))}${linha('Cor', esc(v.cor))}${linha('Combustível', esc(v.combustivel))}
       ${linha('Tanque', v.tanque ? esc(v.tanque) + ' L' : '')}${linha('KM no cadastro', _veNum(v.km))}${linha('Rastreador', esc(v.rastreador))}
     </div>
