@@ -96,6 +96,10 @@
       width: 6px; height: 6px; background: rgba(26,15,2,.5);
       border-radius: 50%; animation: pulse-dot 2s ease-in-out infinite;
     }
+    .nav-item[hidden] { display: none; }
+    .nav-conta { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: var(--laranja); color: #1A0F02; font-size: 11px; font-weight: 700; text-align: center; }
+    .nav-conta[hidden] { display: none; }
+    .nav-item.active .nav-conta { background: rgba(26,15,2,.85); color: #fff; margin-right: 12px; }
     .nav-sub { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 4px 22px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.12); }
     .nav-sub-tit { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(255,255,255,.35); padding: 6px 8px 2px; }
     .nav-subitem {
@@ -450,6 +454,21 @@
         Indicadores
       </button>
 
+      <!-- Filas por cargo: aparecem só para quem aprova, paga ou é super admin no portal (filas-os.js) -->
+      <button class="nav-item" data-aba="aprovacoes" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="M22 4 12 14l-3-3"/>
+        </svg>
+        Aprovações <span class="nav-conta" data-fila="aprovacoes" hidden></span>
+      </button>
+
+      <button class="nav-item" data-aba="pagamentos" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>
+        </svg>
+        Pagamentos <span class="nav-conta" data-fila="pagamentos" hidden></span>
+      </button>
+
       <button class="nav-item" data-aba="veiculos">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 17h14M5 17a2 2 0 1 0 4 0M15 17a2 2 0 1 0 4 0"/><path d="M3 17V9l2-4h10l4 4h2v8"/><path d="M3 11h18"/>
@@ -551,6 +570,7 @@
   <script src="/checagem-diaria.js"></script>
   <script src="/indicadores-gestao.js"></script>
   <script src="/veiculos.js"></script>
+  <script src="/filas-os.js"></script>
   <script src="/frota.js"></script>
 </body>
 </html>

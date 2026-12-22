@@ -45,7 +45,7 @@ export function montarOs(osAbertas, cotacoes, historico, { limite = null, email 
       oficina: os.oficina, dataEntrada: os.data_entrada, diasAberta: diasDesde(os.data_entrada, hoje),
     };
     if (os.status === 'pagamento') {
-      aguardandoPagamento.push({ ...base, fornecedor: os.fornecedor, valor: Number(os.valor_aprovado) || 0, aprovadoEm: os.aprovado_em });
+      aguardandoPagamento.push({ ...base, fornecedor: os.fornecedor, valor: Number(os.valor_aprovado) || 0, aprovadoEm: os.aprovado_em, aprovadoPor: os.aprovado_por });
       continue;
     }
     if (os.status !== 'cotacao') continue;
@@ -79,6 +79,19 @@ export function montarOs(osAbertas, cotacoes, historico, { limite = null, email 
     valorParaAprovar: paraAprovar.reduce((s, o) => s + (o.menorValor || 0), 0),
     limiteAprovacao: limite,
   };
+}
+
+/** OS em cotação ou esperando pagamento, com as cotações e os pedidos de aprovação delas. */
+export async function lerOsAbertas() {
+  const abertas = await sb('/rest/v1/frota_os?select=id,numero,placa,tipo,descricao,oficina,data_entrada,status,fornecedor,valor_aprovado,aprovado_em,aprovado_por&status=in.(cotacao,pagamento)&order=data_entrada.asc,id.asc&limit=1000') || [];
+  const ids = abertas.filter((o) => o.status === 'cotacao').map((o) => o.id);
+  const [cotacoes, historico] = ids.length
+    ? await Promise.all([
+      sbTodos(`/rest/v1/frota_os_cotacoes?select=id,os_id,fornecedor,valor,prazo_dias,obs,anexo_tipo&os_id=in.(${ids.join(',')})&order=os_id.asc,id.asc`),
+      sbTodos(`/rest/v1/frota_os_historico?select=os_id,acao,em&os_id=in.(${ids.join(',')})&acao=eq.${encodeURIComponent('Pediu aprovação')}&order=os_id.asc,id.asc`),
+    ])
+    : [[], []];
+  return { abertas, cotacoes, historico };
 }
 
 /** Resumo do plano: contagens e a lista do que está vencido ou perto. */
@@ -133,14 +146,7 @@ export function registrarIndicadoresGestao(r, autenticar) {
     const [plano, os, compras, emails] = await Promise.all([
       bloco('o plano de manutenção', async () => montarPlano((await carregarPlano()).itens)),
       bloco('as ordens de serviço', async () => {
-        const abertas = await sb('/rest/v1/frota_os?select=id,numero,placa,tipo,descricao,oficina,data_entrada,status,fornecedor,valor_aprovado,aprovado_em&status=in.(cotacao,pagamento)&order=data_entrada.asc,id.asc&limit=1000') || [];
-        const ids = abertas.filter((o) => o.status === 'cotacao').map((o) => o.id);
-        const [cotacoes, historico] = ids.length
-          ? await Promise.all([
-            sbTodos(`/rest/v1/frota_os_cotacoes?select=os_id,fornecedor,valor&os_id=in.(${ids.join(',')})&order=os_id.asc,id.asc`),
-            sbTodos(`/rest/v1/frota_os_historico?select=os_id,acao,em&os_id=in.(${ids.join(',')})&acao=eq.${encodeURIComponent('Pediu aprovação')}&order=os_id.asc,id.asc`),
-          ])
-          : [[], []];
+        const { abertas, cotacoes, historico } = await lerOsAbertas();
         return montarOs(abertas, cotacoes, historico, { limite: limiteAprovacao(), email, hoje });
       }),
       bloco('as compras da rua', async () => {

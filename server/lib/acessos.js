@@ -21,7 +21,7 @@ const VALIDADE_MS = 60 * 1000;
 const COPIA_MAX_MS = 12 * 3600 * 1000;
 const ESPERA_ERRO_MS = 10 * 1000;
 
-let copia = null;      // { em, ativo, pessoas: Map(email → { nome, cargos:Set, limite }) }
+let copia = null;      // { em, ativo, pessoas: Map(email → { nome, cargos:Set, limite, acessoCompleto }) }
 let ultimaFalha = 0;
 let emAndamento = null;
 
@@ -40,7 +40,7 @@ async function consultar() {
   const pessoas = new Map(d.pessoas.map((p) => {
     // Limite que não é número nem null não vira "qualquer valor": trata como zero.
     const limite = p.limite_aprovacao === null ? null : Number(p.limite_aprovacao) || 0;
-    return [minusculo(p.email), { nome: p.nome, cargos: new Set(p.cargos), limite }];
+    return [minusculo(p.email), { nome: p.nome, cargos: new Set(p.cargos), limite, acessoCompleto: p.acesso_completo === true }];
   }));
   copia = { em: Date.now(), ativo: d.ativo, pessoas };
 }
@@ -90,6 +90,11 @@ export function pessoasComCargo(cargo) {
 export function cargosDe(email) {
   if (modoAcessos() !== 'portal') return null;
   return [...(copia.pessoas.get(minusculo(email))?.cargos || [])];
+}
+
+/** Super admin do portal: vê todas as telas da Central. Não dá direito de aprovar nem de pagar (isso é do cargo). */
+export function acessoCompleto(email) {
+  return modoAcessos() !== 'indisponivel' && !!copia?.pessoas.get(minusculo(email))?.acessoCompleto;
 }
 
 /** Resposta para quem não pode: distingue "sem cargo" de "portal fora do ar". */
