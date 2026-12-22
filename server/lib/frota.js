@@ -19,6 +19,8 @@ import { registrarIndicadoresGestao } from './indicadoresGestao.js';
 import { registrarFilas } from './filasOs.js';
 import { registrarPlano } from './planoManutencao.js';
 import { registrarVeiculos } from './veiculos.js';
+import { registrarVeiculoId } from './veiculoId.js';
+import { LOCACAO_DO_FINANCEIRO } from './locacaoCustosFixos.js';
 import { registrarChecagem } from './checagemDiaria.js';
 import { atualizarAcessos, cargosDe, ehSolicitante, exigir, modoAcessos } from './acessos.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
@@ -171,7 +173,9 @@ async function getDadosFrota(periodo, force = false) {
   if (!force && _cache && agora - _cacheAt < CACHE_TTL_MS) return _cache;
   if (_inflight) return _inflight;
   _inflight = fetchFrota(periodo).then((d) => {
-    _cache = d; _cacheAt = Date.now(); _inflight = null; return d;
+    // Falha ao ler o cadastro não fica guardada: a próxima abertura tenta de novo.
+    if (LOCACAO_DO_FINANCEIRO || !d.erroVeiculos) { _cache = d; _cacheAt = Date.now(); }
+    _inflight = null; return d;
   }).catch((err) => {
     _inflight = null; throw err;
   });
@@ -192,6 +196,8 @@ export function criarRouterFrota() {
   registrarIndicadoresGestao(r, autenticar);
   // Aba Veículos: cadastro completo (CRLV e importação do site antigo).
   registrarVeiculos(r, autenticar);
+  // TAG, placa, modelo e cor de cada veículo, para todas as telas.
+  registrarVeiculoId(r, autenticar);
   // Checagem diária das máquinas (celular pelo QR, sem login; fotos).
   registrarChecagem(r, autenticar);
   r.use(express.json());
@@ -201,7 +207,7 @@ export function criarRouterFrota() {
     const s = verificar(lerCookie(req, COOKIE));
     if (!s) return res.status(401).json({ erro: 'Sem sessão.' });
     await atualizarAcessos();
-    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e), telas: telasDe(s.e) });
+    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e), telas: telasDe(s.e), locacao: LOCACAO_DO_FINANCEIRO });
   });
 
   // Iniciar login Microsoft

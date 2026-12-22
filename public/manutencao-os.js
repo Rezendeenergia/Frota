@@ -167,7 +167,7 @@ function _osLista() {
     </div>
     <div class="os-cards" id="osCards"></div>
     <div class="cr-filtros">
-      <div class="cr-campo"><label>Placa</label><input id="osFPlaca" value="${esc(fl.placa)}" placeholder="Todas" size="9"></div>
+      <div class="cr-campo"><label>TAG ou placa</label><input id="osFPlaca" value="${esc(fl.placa ? veicCodigo(fl.placa) : '')}" placeholder="Todas" size="9"></div>
       <div class="cr-campo"><label>Entrada de</label><input id="osFDe" type="date" value="${esc(fl.de)}"></div>
       <div class="cr-campo"><label>até</label><input id="osFAte" type="date" value="${esc(fl.ate)}"></div>
       <button class="cr-btn peq" id="osFAplicar" style="min-height:34px">Filtrar</button>
@@ -175,7 +175,9 @@ function _osLista() {
     <div id="osTabela"><div class="estado-global"><span class="spinner"></span> Carregando…</div></div>`;
   document.getElementById('osNova')?.addEventListener('click', () => _osFormInsercao());
   document.getElementById('osFAplicar').addEventListener('click', () => {
-    fl.placa = document.getElementById('osFPlaca').value.trim().toUpperCase();
+    const veic = veicResolver(document.getElementById('osFPlaca').value);
+    if (veic.erro) { alert(veic.erro); return; }
+    fl.placa = veic.placa;
     fl.de = document.getElementById('osFDe').value;
     fl.ate = document.getElementById('osFAte').value;
     _osCarregarLista();
@@ -234,13 +236,13 @@ function _osDesenharTabela() {
   }
   el.innerHTML = `
     <div class="tabela-wrap"><table class="cr-tabela">
-      <thead><tr><th>OS</th><th>Entrada</th><th>Placa</th><th>Tipo</th><th>Descrição</th><th>Fornecedor</th><th style="text-align:right">Valor</th><th>Situação</th></tr></thead>
+      <thead><tr><th>OS</th><th>Entrada</th><th>Veículo</th><th>Tipo</th><th>Descrição</th><th>Fornecedor</th><th style="text-align:right">Valor</th><th>Situação</th></tr></thead>
       <tbody>${lista.map((o) => {
         const s = _OS_STATUS[o.status] || { rotulo: o.status, classe: '' };
         return `<tr class="os-linha" data-id="${o.id}">
           <td><b>${esc(o.numero)}</b></td>
           <td>${_crBr(o.data_entrada)}</td>
-          <td><b>${esc(o.placa)}</b>${o.centro_custo ? `<div class="sub">${esc(o.centro_custo)}</div>` : ''}</td>
+          <td>${veicHtml(o.placa)}${o.centro_custo ? `<div class="sub">${esc(o.centro_custo)}</div>` : ''}</td>
           <td>${esc(_OS_TIPOS[o.tipo] || o.tipo)}</td>
           <td>${esc(o.descricao)}${o.oficina ? `<div class="sub">${esc(o.oficina)}</div>` : ''}</td>
           <td>${esc(o.fornecedor || '—')}</td>
@@ -270,9 +272,9 @@ function _osFormInsercao(os = null) {
       <p class="cr-intro">Etapa 1 de 4: dados do veículo e do problema. Depois vêm a cotação, o pedido de pagamento e a conclusão.</p>
       <div class="cr-grade">
         <div class="cr-campo">
-          <label for="osPlaca">Placa <span class="obr">*</span></label>
-          <input id="osPlaca" name="placa" list="osPlacas" autocomplete="off" value="${esc(v.placa || '')}" placeholder="Ex.: QCP2G44">
-          <datalist id="osPlacas">${o.veiculos.map((x) => `<option value="${esc(x.placa)}">${esc([x.modelo, x.setor].filter(Boolean).join(' · '))}</option>`).join('')}</datalist>
+          <label for="osPlaca">Veículo (TAG ou placa) <span class="obr">*</span></label>
+          <input id="osPlaca" name="placa" list="osPlacas" autocomplete="off" value="${esc(v.placa ? veicCodigo(v.placa) : '')}" placeholder="Ex.: CAM07 ou SHF6D51">
+          <datalist id="osPlacas">${veicOpcoes(o.veiculos.map((x) => x.placa))}</datalist>
           <span class="cr-ajuda" id="osVeicInfo"></span>
         </div>
         <div class="cr-campo">
@@ -315,9 +317,10 @@ function _osFormInsercao(os = null) {
   const inPlaca = document.getElementById('osPlaca');
   const aoMudarPlaca = async () => {
     inPlaca.value = inPlaca.value.toUpperCase();
-    const placa = inPlaca.value.trim();
-    const veic = o.veiculos.find((x) => x.placa.toUpperCase() === placa);
-    document.getElementById('osVeicInfo').textContent = veic ? [veic.modelo, veic.setor].filter(Boolean).join(' · ') : '';
+    const digitado = inPlaca.value;
+    const { placa, erro } = veicResolver(digitado);
+    const veic = o.veiculos.find((x) => _vidChave(x.placa) === _vidChave(placa));
+    document.getElementById('osVeicInfo').textContent = erro || (veic ? [veicTexto(veic.placa), veic.setor].filter(Boolean).join(' · ') : '');
     const cc = document.getElementById('osCC');
     if (veic?.setor && !cc.value) cc.value = veic.setor;
     const info = document.getElementById('osKmInfo');
@@ -325,7 +328,7 @@ function _osFormInsercao(os = null) {
     if (!veic) return;
     try {
       const u = await api('/os/ultimo-km?placa=' + encodeURIComponent(placa));
-      if (inPlaca.value.trim() !== placa) return;
+      if (inPlaca.value !== digitado) return;
       if (u.km != null) {
         info.textContent = `Último abastecimento: KM ${Number(u.km).toLocaleString('pt-BR')}${u.horimetro != null ? ` · horímetro ${u.horimetro}` : ''}${u.data ? ` em ${_crBr(u.data)}` : ''}`;
         const k = document.getElementById('osKm'); if (!k.value) k.value = u.km;
@@ -340,13 +343,16 @@ function _osFormInsercao(os = null) {
     e.preventDefault();
     const dados = Object.fromEntries(new FormData(e.target).entries());
     const falta = [];
-    if (!dados.placa.trim()) falta.push('placa');
+    if (!dados.placa.trim()) falta.push('veículo (TAG ou placa)');
     if (!dados.tipo) falta.push('tipo');
     if (!dados.descricao.trim()) falta.push('descrição');
     const msg = document.getElementById('osMsg');
     if (falta.length) { msg.innerHTML = `<div class="cr-msg erro">Falta preencher: ${esc(falta.join(', '))}.</div>`; return; }
-    if (!o.veiculos.some((x) => x.placa.toUpperCase() === dados.placa.trim().toUpperCase())
-      && !confirm(`A placa ${dados.placa.toUpperCase()} não está na lista de veículos. Continuar?`)) return;
+    const { placa, erro } = veicResolver(dados.placa);
+    if (erro) { msg.innerHTML = `<div class="cr-msg erro">${esc(erro)}</div>`; return; }
+    dados.placa = placa;
+    if (!o.veiculos.some((x) => _vidChave(x.placa) === _vidChave(placa))
+      && !confirm(`${placa} não está na lista de veículos. Continuar?`)) return;
     await _osAcao(os ? `/os/${os.id}/editar` : '/os', dados, document.getElementById('osSalvar'), msg, (r) => _osAbrir(r.os.id));
   });
 }
@@ -504,7 +510,7 @@ function _osDesenharDetalhe() {
   document.getElementById('manutSub').innerHTML = `
     <div class="os-topo">
       <button class="cr-btn peq" id="osVoltar">← ${_os.origem ? esc(TITULOS_ABA[_os.origem]) : 'Lista'}</button>
-      <h3>${esc(os.numero)} · ${esc(os.placa)}</h3>
+      <h3>${esc(os.numero)} · ${esc(veicCurto(os.placa))}</h3>
       <span class="cr-chip ${st.classe}">${esc(st.rotulo)}</span>
       <span style="flex:1"></span>
       ${aberta && g ? '<button class="cr-btn peq" id="osEditar">Corrigir dados</button><button class="cr-btn peq" id="osCancelar">Cancelar OS</button>' : ''}
@@ -512,6 +518,7 @@ function _osDesenharDetalhe() {
     ${os.status !== 'cancelada' ? `<div class="os-passos">${passos}</div>` : ''}
     <div class="os-blocos">
       <div class="os-bloco"><h4>Dados da OS</h4>${dl([
+        ['Veículo', veicHtml(os.placa)],
         ['Tipo', esc(_OS_TIPOS[os.tipo] || os.tipo)], ['Entrada', _crBr(os.data_entrada)], ['Centro de custo', esc(os.centro_custo || '')],
         ['KM', os.km != null ? Number(os.km).toLocaleString('pt-BR') : ''], ['Horímetro', os.horimetro != null ? esc(os.horimetro) : ''],
         ['Oficina', esc(os.oficina || '')], ['Descrição', esc(os.descricao)], ['Aberta por', esc(os.criado_por)],

@@ -82,7 +82,7 @@ async function _plChecagem(recarregar = false) {
   const conta = (s) => linhas.filter((l) => (s === 'feita' ? l.sit !== 'sem' : l.sit === s)).length;
   const filtrada = linhas
     .filter((l) => !_chk.filtro || (_chk.filtro === 'feita' ? l.sit !== 'sem' : l.sit === _chk.filtro))
-    .filter((l) => !b || `${l.placa} ${l.modelo} ${l.setor}`.toLowerCase().includes(b))
+    .filter((l) => !b || `${veicBusca(l.placa)} ${l.modelo} ${l.setor}`.toLowerCase().includes(b))
     .sort((x, y) => ({ problema: 0, sem: 1, tratado: 2, ok: 3 }[x.sit] - { problema: 0, sem: 1, tratado: 2, ok: 3 }[y.sit]) || x.placa.localeCompare(y.placa));
   const semQr = maquinas.filter((m) => !m.qr).length;
   const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
@@ -104,7 +104,7 @@ async function _plChecagem(recarregar = false) {
     ${filtrada.length ? `<div class="tabela-wrap"><table class="cr-tabela">
       <thead><tr><th>Máquina</th><th>Situação</th><th>Quem fez (matrícula)</th><th>Horímetro</th><th>Problemas</th><th></th></tr></thead>
       <tbody>${filtrada.map((l) => `<tr>
-        <td><b>${esc(l.placa)}</b><div class="sub">${esc([l.modelo, l.setor].filter(Boolean).join(' · '))}${l.qr ? '' : ' · sem QR'}</div></td>
+        <td>${veicHtml(l.placa)}<div class="sub">${esc([l.setor, l.qr ? '' : 'sem QR'].filter(Boolean).join(' · '))}</div></td>
         <td><span class="cr-chip ${_CHK_SIT[l.sit].c}">${_CHK_SIT[l.sit].r}</span></td>
         <td>${l.cs.map((c) => `${esc(c.operador)} <span class="sub">${hora(c.feito_em)}</span>`).join('<br>') || '—'}</td>
         <td>${l.cs.length && l.cs[0].horimetro != null ? `${_plNum(l.cs[0].horimetro, 1)} h` : '—'}</td>
@@ -183,7 +183,7 @@ function _chkHistorico(el) {
   }
   el.innerHTML = `
     <div class="chk-topo"><button class="cr-btn peq" id="chkVoltar">‹ Voltar para o dia</button>
-      <b style="font-family:var(--f-titulo);font-size:1.05rem">${esc(m.placa)}</b><span class="sub">${esc(m.modelo)}</span></div>
+      ${veicHtml(m.placa)}</div>
     <p class="cr-ajuda">Últimos 90 dias: ${checagens.length} checagem(ns). Nos últimos 30 dias, ${semChecagem} dia(s) sem checagem (inclui dias parados, domingos e feriados).</p>
     ${checagens.length ? `<div class="tabela-wrap"><table class="cr-tabela"><thead><tr><th>Dia</th><th>Quem fez</th><th>Horímetro</th><th>Situação</th><th>Problemas</th><th></th></tr></thead>
       <tbody>${checagens.map((c) => `<tr><td>${_crBr(c.data)}</td><td>${esc(c.operador)}</td><td>${c.horimetro != null ? `${_plNum(c.horimetro, 1)} h` : '—'}</td>
@@ -220,7 +220,7 @@ async function _chkQrTela() {
       ${d.podeGerir && sem ? `<button class="cr-btn peq" id="chkGerar">Gerar QR das ${sem} máquina(s) sem QR</button>` : ''}
       <button class="cr-btn principal peq" id="chkImprimir" style="flex:0 0 auto">Imprimir todos</button></div>
     <p class="cr-ajuda">Imprima e cole na cabine. Cada QR só abre a checagem da sua máquina. Se um QR for perdido ou copiado, use “Trocar código”: o antigo para de funcionar e você imprime o novo.</p>
-    <div class="chk-qr">${d.maquinas.map((m) => `<div class="c"><b>${esc(m.placa)}</b> <span class="sub">${esc(m.modelo)}</span><br>
+    <div class="chk-qr">${d.maquinas.map((m) => `<div class="c">${veicHtml(m.placa)}<br>
       ${m.link ? `<a href="${esc(m.link)}" target="_blank" rel="noopener">Abrir no celular</a> · <a href="/api/frota/checagem/qr/folha?placas=${encodeURIComponent(m.placa)}" target="_blank" rel="noopener">Imprimir</a>
         ${d.podeGerir ? ` · <a href="#" data-trocar="${esc(m.placa)}">Trocar código</a>` : ''}` : '<span class="sub">sem QR</span>'}</div>`).join('')}</div>`;
   document.getElementById('chkVoltar').onclick = () => _plChecagem();
@@ -228,7 +228,7 @@ async function _chkQrTela() {
   document.getElementById('chkGerar')?.addEventListener('click', async (e) => { await _chkGerarQr(e.target); _chkQrTela(); });
   el.querySelectorAll('[data-trocar]').forEach((a) => a.onclick = async (e) => {
     e.preventDefault();
-    if (!confirm(`Trocar o código da ${a.dataset.trocar}? O QR que está colado na máquina para de funcionar.`)) return;
+    if (!confirm(`Trocar o código da ${veicCurto(a.dataset.trocar)}? O QR que está colado na máquina para de funcionar.`)) return;
     try { await api(`/checagem/qr/${encodeURIComponent(a.dataset.trocar)}/trocar`, { method: 'POST' }); _chkQrTela(); } catch (err) { alert(err.message); }
   });
 }

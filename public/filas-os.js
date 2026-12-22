@@ -118,7 +118,8 @@ async function renderFila(nome, aviso = '') {
 function _filaTopo(o, extra) {
   return `
     <div class="fila-topo">
-      <h4>${esc(o.numero)} · ${esc(o.placa)}</h4>
+      <h4>${esc(o.numero)}</h4>
+      ${veicHtml(o.placa)}
       ${extra}
       <span class="esp"></span>
       <button class="cr-btn peq" data-fila-os="${o.id}">Ver a OS</button>
@@ -147,8 +148,8 @@ function _filaAprovacoesHtml(fila) {
       <h3 class="fila-tit">Ainda em cotação (${fila.emCotacao.length})</h3>
       <p class="fila-sub" style="margin:0 0 .6rem">Entram na lista de cima quando o comprador clicar em “Pedir aprovação”.</p>
       <div class="tabela-wrap"><table>
-        <thead><tr><th>OS</th><th>Placa</th><th>Serviço</th><th>Cotações</th><th>Menor cotação</th><th></th></tr></thead>
-        <tbody>${fila.emCotacao.map((o) => `<tr><td><strong>${esc(o.numero)}</strong></td><td>${esc(o.placa)}</td><td>${esc(o.descricao || '')}</td>
+        <thead><tr><th>OS</th><th>Veículo</th><th>Serviço</th><th>Cotações</th><th>Menor cotação</th><th></th></tr></thead>
+        <tbody>${fila.emCotacao.map((o) => `<tr><td><strong>${esc(o.numero)}</strong></td><td>${veicHtml(o.placa)}</td><td>${esc(o.descricao || '')}</td>
           <td>${o.qtdCotacoes}</td><td>${o.menorValor != null ? moeda(o.menorValor) : '—'}</td>
           <td><button class="cr-btn peq" data-fila-os="${o.id}">Ver a OS</button></td></tr>`).join('')}</tbody>
       </table></div>` : ''}`;

@@ -22,6 +22,12 @@ const _med = {
   ocupado: false,
 };
 
+/** "Modelo (PLACA)" da requisição → TAG, placa, modelo e cor, quando a placa está no cadastro. */
+function _medVeiculo(nome) {
+  const placa = (/\(([^()]+)\)\s*$/.exec(nome || '') || [])[1];
+  return placa && veicInfo(placa) ? veicHtml(placa) : esc(nome);
+}
+
 const _MED_SITUACOES = {
   confere:         { rotulo: 'Confere',                  classe: 'med-ok' },
   data_diferente:  { rotulo: 'Confere (data diferente)', classe: 'med-ok' },
@@ -406,7 +412,7 @@ function _medDesenharResultado() {
       <td>${esc(l.combustivel)}</td>
       <td class="med-num">${l.valorPosto != null ? moeda(l.valorPosto) : '—'}</td>
       <td>${esc(l.requisicao) || '—'}</td>
-      <td>${esc(l.veiculo)}${l.destinos ? `<div class="med-obs">Destino: ${esc(textoDestinosMed(l.destinos))}</div>` : ''}${l.statusSistema ? ` <span class="med-obs">· ${esc(_MED_STATUS[l.statusSistema] || l.statusSistema)}</span>` : ''}</td>
+      <td>${_medVeiculo(l.veiculo)}${l.destinos ? `<div class="med-obs">Destino: ${esc(textoDestinosMed(l.destinos))}</div>` : ''}${l.statusSistema ? ` <span class="med-obs">· ${esc(_MED_STATUS[l.statusSistema] || l.statusSistema)}</span>` : ''}</td>
       <td class="med-num">${l.valorSistema != null ? moeda(l.valorSistema) : '—'}</td>
       <td class="med-num">${l.diferenca != null ? moeda(l.diferenca) : '—'}</td>
       <td class="med-obs">${esc(obs.join('; '))}</td>
@@ -443,7 +449,7 @@ function textoDestinosMed(destinos) {
   if (!destinos.length) return 'nenhuma transferência registrada';
   return destinos
     .map((d) => {
-      const nome = [d.placa, d.modelo].filter(Boolean).join(' - ') || 'destino não informado';
+      const nome = (veicInfo(d.placa) ? veicTexto(d.placa) : [d.placa, d.modelo].filter(Boolean).join(' - ')) || 'destino não informado';
       const dia = String(d.data || '').split('-').reverse().slice(0, 2).join('/');
       return `${nome} (${String(d.litros).replace('.', ',')} L, ${dia})`;
     })

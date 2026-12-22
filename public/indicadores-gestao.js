@@ -61,10 +61,10 @@ function htmlGestao(d) {
     <div class="secao">
       <h3 class="secao-titulo">OS que precisam de aprovação (${paraAprovar.length})</h3>
       <div class="tabela-wrap"><table>
-        <thead><tr><th>OS</th><th>Placa</th><th>Serviço</th><th>Cotações</th><th>Menor cotação</th><th>Esperando</th><th>Quem aprova</th><th></th></tr></thead>
+        <thead><tr><th>OS</th><th>Veículo</th><th>Serviço</th><th>Cotações</th><th>Menor cotação</th><th>Esperando</th><th>Quem aprova</th><th></th></tr></thead>
         <tbody>${paraAprovar.map((o) => `<tr>
           <td><strong>${esc(o.numero)}</strong></td>
-          <td>${esc(o.placa)}</td>
+          <td>${veicHtml(o.placa)}</td>
           <td>${esc(o.descricao || '')}</td>
           <td>${o.qtdCotacoes}</td>
           <td style="font-weight:600">${o.menorValor != null ? moeda(o.menorValor) : '—'}${o.menorFornecedor ? ` <span class="g-sub">${esc(o.menorFornecedor)}</span>` : ''}</td>
@@ -80,10 +80,10 @@ function htmlGestao(d) {
     <div class="secao">
       <h3 class="secao-titulo">OS em cotação (${emCotacao.length})</h3>
       <div class="tabela-wrap"><table>
-        <thead><tr><th>OS</th><th>Placa</th><th>Serviço</th><th>Oficina</th><th>Aberta há</th><th>Cotações</th><th>Menor até agora</th><th></th></tr></thead>
+        <thead><tr><th>OS</th><th>Veículo</th><th>Serviço</th><th>Oficina</th><th>Aberta há</th><th>Cotações</th><th>Menor até agora</th><th></th></tr></thead>
         <tbody>${emCotacao.map((o) => `<tr>
           <td><strong>${esc(o.numero)}</strong></td>
-          <td>${esc(o.placa)}</td>
+          <td>${veicHtml(o.placa)}</td>
           <td>${esc(o.descricao || '')}</td>
           <td>${esc(o.oficina || '—')}</td>
           <td>${_gDias(o.diasAberta)}</td>
@@ -99,9 +99,9 @@ function htmlGestao(d) {
     <div class="secao">
       <h3 class="secao-titulo">Aprovadas, falta pedir o pagamento (${pagamento.length})</h3>
       <div class="tabela-wrap"><table>
-        <thead><tr><th>OS</th><th>Placa</th><th>Fornecedor</th><th>Valor aprovado</th><th>Aprovada em</th><th></th></tr></thead>
+        <thead><tr><th>OS</th><th>Veículo</th><th>Fornecedor</th><th>Valor aprovado</th><th>Aprovada em</th><th></th></tr></thead>
         <tbody>${pagamento.map((o) => `<tr>
-          <td><strong>${esc(o.numero)}</strong></td><td>${esc(o.placa)}</td><td>${esc(o.fornecedor || '—')}</td>
+          <td><strong>${esc(o.numero)}</strong></td><td>${veicHtml(o.placa)}</td><td>${esc(o.fornecedor || '—')}</td>
           <td style="font-weight:600">${moeda(o.valor)}</td><td>${_gDataBr(o.aprovadoEm)}</td>
           <td><a class="g-btn" href="${_gLinkOs(o.id)}">Abrir</a></td>
         </tr>`).join('')}</tbody>
@@ -121,9 +121,9 @@ function htmlGestao(d) {
         <span class="g-sub">${plano.veiculos ?? 0} veículos no plano · ${plano.comOsAberta ?? 0} com OS aberta</span>
       </div>
       ${atencao.length ? `<div class="tabela-wrap"><table>
-        <thead><tr><th>Placa</th><th>Veículo</th><th>Serviço</th><th>Situação</th><th>Previsto</th><th>OS</th></tr></thead>
+        <thead><tr><th>Veículo</th><th>Serviço</th><th>Situação</th><th>Previsto</th><th>OS</th></tr></thead>
         <tbody>${atencao.slice(0, 15).map((i) => `<tr>
-          <td><strong>${esc(i.placa)}</strong></td><td>${esc(i.modelo || '—')}</td><td>${esc(i.servico)}</td>
+          <td>${veicHtml(i.placa)}</td><td>${esc(i.servico)}</td>
           <td>${i.situacao === 'vencido' ? '<span class="chip chip-corretiva">Vencido</span>' : '<span class="chip chip-serv">Chegando</span>'}</td>
           <td>${_gDataBr(i.previsto)}</td>
           <td>${i.osAberta ? 'aberta' : '—'}</td>

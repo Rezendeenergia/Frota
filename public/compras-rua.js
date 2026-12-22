@@ -156,7 +156,7 @@ function _crDesenharForm() {
       <div class="cr-form cr-sucesso">
         <div class="big">✅</div>
         <h3>Compra registrada</h3>
-        <p class="cr-intro">${esc(u.placa)} · ${esc(u.fornecedor)} · <b>${moeda(u.valor)}</b><br>
+        <p class="cr-intro">${esc(veicTexto(u.placa))} · ${esc(u.fornecedor)} · <b>${moeda(u.valor)}</b><br>
           O setor de frota vai conferir. Obrigado por avisar!</p>
         <div class="cr-botoes" style="justify-content:center">
           <button class="cr-btn principal" id="crOutra" style="flex:0 1 260px">Lançar outra compra</button>
@@ -166,8 +166,7 @@ function _crDesenharForm() {
     return;
   }
 
-  const opcoesVeic = o.veiculos.map((v) =>
-    `<option value="${esc(v.placa)}">${esc([v.modelo, v.setor].filter(Boolean).join(' · '))}</option>`).join('');
+  const opcoesVeic = veicOpcoes(o.veiculos.map((v) => v.placa));
   const sel = (lista) => '<option value="">Escolha…</option>' + lista.map((x) => `<option>${esc(x)}</option>`).join('');
 
   corpo.innerHTML = `
@@ -176,8 +175,8 @@ function _crDesenharForm() {
         Assim a frota fica sabendo e o financeiro não é pego de surpresa.</p>
       <div class="cr-grade">
         <div class="cr-campo">
-          <label for="crPlaca">Placa <span class="obr">*</span></label>
-          <input id="crPlaca" name="placa" list="crPlacas" autocomplete="off" autocapitalize="characters" placeholder="Ex.: QCP2G44" required>
+          <label for="crPlaca">Veículo (TAG ou placa) <span class="obr">*</span></label>
+          <input id="crPlaca" name="placa" list="crPlacas" autocomplete="off" autocapitalize="characters" placeholder="Ex.: CAM07 ou SHF6D51" required>
           <datalist id="crPlacas">${opcoesVeic}</datalist>
           <span class="cr-ajuda" id="crVeicInfo"></span>
         </div>
@@ -234,10 +233,11 @@ function _crDesenharForm() {
   const inPlaca = document.getElementById('crPlaca');
   inPlaca.addEventListener('input', () => {
     inPlaca.value = inPlaca.value.toUpperCase();
-    const v = o.veiculos.find((x) => x.placa.toUpperCase() === inPlaca.value.trim());
-    document.getElementById('crVeicInfo').textContent = v
-      ? [v.modelo, v.setor, v.km ? `último KM ${Number(v.km).toLocaleString('pt-BR')}` : ''].filter(Boolean).join(' · ')
-      : '';
+    const { placa, erro } = veicResolver(inPlaca.value);
+    const v = o.veiculos.find((x) => _vidChave(x.placa) === _vidChave(placa));
+    document.getElementById('crVeicInfo').textContent = erro || (v
+      ? [veicTexto(v.placa), v.setor, v.km ? `último KM ${Number(v.km).toLocaleString('pt-BR')}` : ''].filter(Boolean).join(' · ')
+      : '');
   });
   document.getElementById('crArquivo').addEventListener('change', (e) => _crLerArquivo(e.target.files?.[0]));
   _crMostrarArquivo();
@@ -320,7 +320,7 @@ async function _crEnviar() {
   const dados = Object.fromEntries(new FormData(f).entries());
 
   const faltando = [];
-  if (!dados.placa?.trim()) faltando.push('placa');
+  if (!dados.placa?.trim()) faltando.push('veículo (TAG ou placa)');
   if (!dados.categoria) faltando.push('categoria');
   if (!dados.descricao?.trim()) faltando.push('o que foi comprado');
   if (!dados.fornecedor?.trim()) faltando.push('fornecedor');
@@ -331,8 +331,11 @@ async function _crEnviar() {
     msg.innerHTML = `<div class="cr-msg erro">Falta preencher: ${esc(faltando.join(', '))}.</div>`;
     return;
   }
-  const placaConhecida = _cr.opcoes.veiculos.some((v) => v.placa.toUpperCase() === dados.placa.trim().toUpperCase());
-  if (!placaConhecida && !confirm(`A placa ${dados.placa.toUpperCase()} não está na lista de veículos. Lançar mesmo assim?`)) return;
+  const { placa, erro } = veicResolver(dados.placa);
+  if (erro) { msg.innerHTML = `<div class="cr-msg erro">${esc(erro)}</div>`; return; }
+  dados.placa = placa;
+  const placaConhecida = _cr.opcoes.veiculos.some((v) => _vidChave(v.placa) === _vidChave(placa));
+  if (!placaConhecida && !confirm(`${placa} não está na lista de veículos. Lançar mesmo assim?`)) return;
 
   _cr.enviando = true; btn.disabled = true; btn.textContent = 'Enviando…';
   try {
@@ -368,7 +371,7 @@ function _crDesenharLista() {
           <option value="">Todas</option>
           ${Object.entries(_CR_STATUS).map(([k, v]) => `<option value="${k}" ${fl.status === k ? 'selected' : ''}>${v.rotulo}</option>`).join('')}
         </select></div>
-      <div class="cr-campo"><label>Placa</label><input id="crFPlaca" value="${esc(fl.placa)}" placeholder="Todas" size="9"></div>
+      <div class="cr-campo"><label>TAG ou placa</label><input id="crFPlaca" value="${esc(fl.placa ? veicCodigo(fl.placa) : '')}" placeholder="Todas" size="9"></div>
       <div class="cr-campo"><label>De</label><input id="crFDe" type="date" value="${esc(fl.de)}"></div>
       <div class="cr-campo"><label>Até</label><input id="crFAte" type="date" value="${esc(fl.ate)}"></div>
       ${conf ? `<div class="cr-campo"><label>&nbsp;</label><label style="display:flex;gap:.35rem;align-items:center;font-weight:500;min-height:34px">
@@ -378,7 +381,9 @@ function _crDesenharLista() {
     <div id="crLista"><div class="estado-global"><span class="spinner"></span> Carregando…</div></div>`;
   const aplicar = () => {
     fl.status = document.getElementById('crFStatus').value;
-    fl.placa = document.getElementById('crFPlaca').value.trim().toUpperCase();
+    const veic = veicResolver(document.getElementById('crFPlaca').value);
+    if (veic.erro) { alert(veic.erro); return; }
+    fl.placa = veic.placa;
     fl.de = document.getElementById('crFDe').value;
     fl.ate = document.getElementById('crFAte').value;
     fl.meus = !!document.getElementById('crFMeus')?.checked;
@@ -425,7 +430,7 @@ function _crTabela() {
     <div class="tabela-wrap">
     <table class="cr-tabela">
       <thead><tr>
-        <th>Data</th><th>Placa</th><th>O que foi comprado</th><th>Fornecedor</th><th>Pagamento</th>
+        <th>Data</th><th>Veículo</th><th>O que foi comprado</th><th>Fornecedor</th><th>Pagamento</th>
         <th style="text-align:right">Valor</th><th>Situação</th><th></th>
       </tr></thead>
       <tbody>${regs.map((x) => {
@@ -439,7 +444,7 @@ function _crTabela() {
         }
         return `<tr>
           <td>${_crBr(x.data_compra)}<div class="sub">por ${esc(x.criado_por_nome || x.criado_por_email)}</div></td>
-          <td><b>${esc(x.placa)}</b>${x.km ? `<div class="sub">KM ${Number(x.km).toLocaleString('pt-BR')}</div>` : ''}</td>
+          <td>${veicHtml(x.placa)}${x.km ? `<div class="sub">KM ${Number(x.km).toLocaleString('pt-BR')}</div>` : ''}</td>
           <td>${esc(x.descricao)}<div class="sub">${esc(x.categoria)}${x.numero_nota ? ` · nota ${esc(x.numero_nota)}` : ''}</div></td>
           <td>${esc(x.fornecedor)}${x.cidade ? `<div class="sub">${esc(x.cidade)}</div>` : ''}</td>
           <td>${esc(x.forma_pagamento)}</td>

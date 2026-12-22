@@ -106,7 +106,7 @@
   function tela() {
     const mat = localStorage.getItem('checagem_matricula') || '';
     const feitas = dados.feitasHoje || [];
-    app.innerHTML = `<div class="card"><div class="placa">${esc(dados.placa)}</div><div class="sub">${esc(dados.modelo || '')}</div>
+    app.innerHTML = `<div class="card"><div class="placa">${esc(dados.tag || dados.placa)}</div><div class="sub">${esc([dados.tag && dados.tag !== dados.placa ? dados.placa : '', dados.modelo, dados.cor].filter(Boolean).join(' · '))}</div>
         ${feitas.length ? `<div class="aviso">Já feita hoje por ${feitas.map((f) => `${esc(f.operador)} às ${hora(f.feito_em)}`).join(', ')}. Pode fazer de novo se trocou de turno.</div>` : ''}
         <label for="op">Sua matrícula</label><input id="op" value="${esc(mat)}" placeholder="Ex.: 1234" autocomplete="off">
         <label>Sua foto</label>
@@ -158,7 +158,7 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.erro || 'Não foi possível enviar. Tente de novo.');
       document.getElementById('rodape').style.display = 'none';
-      app.innerHTML = `<div class="card"><div class="placa">${esc(dados.placa)}</div>
+      app.innerHTML = `<div class="card"><div class="placa">${esc(dados.tag || dados.placa)}</div>
         <div class="ok-msg" style="margin-top:10px">✓ Checagem enviada. Obrigado!
         ${j.problemas ? `<br><b>${j.problemas} problema(s)</b> foram avisados ao setor de frota.` : '<br>Tudo OK, bom trabalho.'}</div></div>`;
       window.scrollTo(0, 0);

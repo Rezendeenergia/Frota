@@ -21,6 +21,7 @@ import {
   sb, q, texto, numero, hojeSantarem, placaLimpa, escHtml, dataBr,
   lerArquivoBase64, subirArquivo, enviarArquivo,
 } from './frotaComum.js';
+import { identificar } from './veiculoId.js';
 import { ehSolicitante, exigir } from './acessos.js';
 import { categoriaVeiculo } from './planoManutencao.js';
 
@@ -147,13 +148,13 @@ export function registrarChecagem(r, autenticar) {
       const qr = await qrPorToken(req.params.token);
       if (!qr) throw erroUso('QR code inválido ou desativado. Avise o setor de frota.', 404);
       const hoje = hojeSantarem();
-      const [veic] = (await sb(`/rest/v1/vehicles?plate=eq.${q(qr.placa)}&select=model,brand&limit=1`)) || [];
+      const veic = await identificar(qr.placa);
       const [itens, atual, feitas] = await Promise.all([
         itensDaMaquina(qr.placa),
         horimetroAtual(qr.placa),
         sb(`/rest/v1/frota_checagens?placa=eq.${q(qr.placa)}&data=eq.${hoje}&select=operador,feito_em,problemas&order=feito_em.asc`),
       ]);
-      res.json({ placa: qr.placa, modelo: [veic?.brand, veic?.model].filter(Boolean).join(' '), hoje, itens, horimetroAtual: atual, feitasHoje: feitas || [] });
+      res.json({ placa: veic.placaCadastro, tag: veic.tag, modelo: veic.modelo, cor: veic.cor, hoje, itens, horimetroAtual: atual, feitasHoje: feitas || [] });
     } catch (err) { falha(res, err, 'abrir a checagem'); }
   });
 
@@ -365,7 +366,8 @@ export function registrarChecagem(r, autenticar) {
       const lista = maquinas.filter((m) => tok[m.placa] && (!pedidas.size || pedidas.has(m.placa)));
       const cartoes = await Promise.all(lista.map(async (m) => {
         const svg = await QRCode.toString(`${base}/checagem/${tok[m.placa]}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
-        return `<div class="c"><div class="t">CHECAGEM DIÁRIA</div><div class="p">${escHtml(m.placa)}</div><div class="m">${escHtml(m.modelo)}</div>${svg}<div class="i">Aponte a câmera do celular, informe o horímetro e marque cada item antes de começar a trabalhar.</div></div>`;
+        const v = await identificar(m.placa);
+        return `<div class="c"><div class="t">CHECAGEM DIÁRIA</div><div class="p">${escHtml(v.tag || v.placaCadastro)}</div><div class="m">${escHtml([v.tag && v.tag !== v.placaCadastro ? v.placaCadastro : '', v.modelo, v.cor].filter(Boolean).join(' · '))}</div>${svg}<div class="i">Aponte a câmera do celular, informe o horímetro e marque cada item antes de começar a trabalhar.</div></div>`;
       }));
       res.type('html').send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>QR codes da checagem diária</title>
 <style>body{font-family:Arial,sans-serif;margin:16px;color:#1d2433}h1{font-size:18px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
