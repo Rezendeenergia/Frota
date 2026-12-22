@@ -19,6 +19,7 @@ import {
 } from './frotaComum.js';
 import { ehSolicitante, recusar } from './acessos.js';
 import { carregarLocacao } from './locacaoCustosFixos.js';
+import { montarIdentificacao } from './veiculoId.js';
 import { carregarPlano } from './planoManutencao.js';
 
 const BUCKET_DOCS = 'frota-docs';
@@ -47,6 +48,11 @@ export function pendenciasDe(v, hoje) {
   const p = [];
   const temPlaca = /^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(v.placa || '');
   if (!v.noAbast) p.push('Não está no cadastro do abastecimento');
+  if (v.noAbast && v.categoria !== 'BOMBONA') {
+    if (!v.tag) p.push('Sem TAG');
+    else if (v.tagRepetida) p.push(`TAG ${v.tag} repetida em outro veículo`);
+    if (!v.cor) p.push('Sem cor');
+  }
   if (!v.noComplemento) p.push('Sem documentos cadastrados');
   if (temPlaca) {
     if (v.noComplemento && !v.renavam) p.push('Sem RENAVAM');
@@ -72,6 +78,7 @@ export function pendenciasDe(v, hoje) {
 export function montarFrota(veiculos, comp, contratos, osAbertas, hoje = hojeSantarem()) {
   const porCodigo = new Map(comp.map((c) => [c.codigo, c]));
   const porEquip = new Map(comp.filter((c) => c.equipamento).map((c) => [codigoDe(c.equipamento), c]));
+  const ident = new Map(montarIdentificacao(veiculos).map((v) => [v.placaCadastro, v]));
   const usados = new Set();
   const itens = [];
 
@@ -82,8 +89,11 @@ export function montarFrota(veiculos, comp, contratos, osAbertas, hoje = hojeSan
     const propriedade = c?.propriedade || (ownership === 'LOCADO' ? 'LOCADO' : ownership === 'PROPRIO' ? 'PRÓPRIO' : null);
     const contrato = contratos ? (contratos.get(placa) || null) : undefined;
     const locDias = c?.localidade_em ? -diasAte(String(c.localidade_em).slice(0, 10), hoje) : null;
+    const id = a ? ident.get(String(a.plate || '').trim()) : null;
     const v = {
       codigo,
+      tag: id?.tag || null,
+      tagRepetida: !!id?.tagRepetida,
       placa: placa || null,
       equipamento: a?.equipment_id || c?.equipamento || null,
       categoria: a?.type || c?.categoria || null,
@@ -91,7 +101,7 @@ export function montarFrota(veiculos, comp, contratos, osAbertas, hoje = hojeSan
       modelo: a?.model || c?.descricao || null,
       ano: a?.year || c?.ano_fabricacao || null,
       anoModelo: c?.ano_modelo || null,
-      cor: a?.color || null,
+      cor: id?.cor || null,
       combustivel: a?.fuel_type || null,
       tanque: a?.tank_capacity ?? null,
       setor: a?.sector || null,
@@ -208,7 +218,7 @@ export function linhasDoSite(rows, docs, hoje = hojeSantarem()) {
 
 // ---------------- Rotas ----------------
 
-async function carregarTudo() {
+export async function carregarFrota() {
   const hoje = hojeSantarem();
   const [veiculos, comp, loc, os] = await Promise.all([
     sb('/rest/v1/vehicles?select=plate,equipment_id,brand,model,type,sector,year,color,fuel_type,tank_capacity,location,ownership,lessor,tracker,status,km&limit=5000'),
@@ -234,7 +244,7 @@ export function registrarVeiculos(r, autenticar) {
 
   r.get('/veiculos', autenticar, async (req, res) => {
     try {
-      const dados = await carregarTudo();
+      const dados = await carregarFrota();
       res.set('Cache-Control', 'no-store');
       res.json({ ...dados, podeEditar: podeEditar(req.usuario.email) });
     } catch (err) { falha(res, err, 'carregar a frota'); }
@@ -244,7 +254,7 @@ export function registrarVeiculos(r, autenticar) {
   r.get('/veiculos/:codigo', autenticar, async (req, res) => {
     try {
       const codigo = codigoDe(req.params.codigo);
-      const { hoje, itens } = await carregarTudo();
+      const { hoje, itens } = await carregarFrota();
       const item = itens.find((v) => v.codigo === codigo || v.placa === codigo);
       if (!item) throw erroUso('Veículo não encontrado.', 404);
       const placa = item.placa || item.codigo;

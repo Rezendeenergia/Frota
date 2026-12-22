@@ -334,6 +334,14 @@ async function iniciar() {
     elCargos.textContent = eu.cargos.map((c) => rotulos[c] || c).join(' · ') || 'Só consulta';
   }
 
+  // TAG, placa, modelo e cor de cada veículo (veiculo-id.js)
+  await veicCarregar();
+
+  // Aba Locação (contratos do Financeiro): desligada em locacaoCustosFixos.js
+  const btnLocacao = document.querySelector('.nav-item[data-aba="locacao"]');
+  if (btnLocacao) btnLocacao.hidden = !eu.locacao;
+  if (!eu.locacao && abaAtiva === 'locacao') abaAtiva = 'indicadores';
+
   // Aprovações e Pagamentos no menu, para quem tem o cargo
   filasIniciar(eu.telas);
 
@@ -483,11 +491,11 @@ function htmlIndicadores(d) {
   // Cards de topo
   const cards = `
     <div class="indicadores-grid">
-      ${cardInd('Total de veículos', ind.totalVeiculos ?? '—', '', 'Locados e próprios')}
+      ${cardInd('Total de veículos', ind.totalVeiculos ?? '—', '', 'Cadastro da frota')}
       ${cardInd('Veículos locados', ind.totalLocados ?? '—', '', '')}
       ${cardInd('Veículos próprios', ind.totalProprios ?? '—', '', '')}
-      ${cardInd('Custo de locação', moeda(ind.custoLocacaoMensal), 'laranja', '/mês')}
-      ${cardInd('Patrimônio (próprios)', moeda(ind.valorImobilizado), '', 'valor NF')}
+      ${ind.custoLocacaoMensal != null ? cardInd('Custo de locação', moeda(ind.custoLocacaoMensal), 'laranja', '/mês') : ''}
+      ${ind.valorImobilizado ? cardInd('Patrimônio (próprios)', moeda(ind.valorImobilizado), '', 'valor NF') : ''}
     </div>`;
 
   // Abastecimento (resumo com detalhes se já carregados)
@@ -780,7 +788,7 @@ async function renderAbastecimento() {
         </select>
       </div>
       <div class="abast-filtro-grupo">
-        <label class="abast-filtro-label">Placa</label>
+        <label class="abast-filtro-label">Veículo</label>
         <select id="abast-sel-placa" class="abast-sel">
           <option value="">Todas</option>
         </select>
@@ -976,15 +984,15 @@ function _renderAbastDetalhes(det) {
   const tabelaPlacasContainer = det.placas?.length ? `
     <div class="secao" id="secao-placas">
       <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-bottom:.75rem">
-        <h3 class="secao-titulo" style="margin:0">Por placa (${det.placas.length} veículos)</h3>
-        <input id="filtro-placa" type="search" placeholder="Filtrar placa…"
+        <h3 class="secao-titulo" style="margin:0">Por veículo (${det.placas.length})</h3>
+        <input id="filtro-placa" type="search" placeholder="Filtrar TAG, placa, cor…"
           style="margin-left:auto;padding:.35rem .75rem;border:1px solid var(--linha-forte);border-radius:var(--raio-p);background:var(--sup-2);color:var(--texto);font:inherit;font-size:.85rem;width:160px">
       </div>
       <div class="tabela-wrap">
         <table id="tabela-placas">
           <thead>
             <tr>
-              <th>Placa</th>
+              <th>Veículo</th>
               <th style="text-align:right">Litros</th>
               <th style="text-align:right">KM rodados</th>
               <th style="text-align:right">km/L</th>
@@ -1022,7 +1030,7 @@ function _renderAbastDetalhes(det) {
       const inicio = pagAtual * PLACAS_POR_PAG;
       const fatia  = placasFiltradas.slice(inicio, inicio + PLACAS_POR_PAG);
       tbody.innerHTML = fatia.map((p) => `<tr>
-        <td><strong>${esc(p.placa)}</strong>${p.controlaPorHorimetro ? ' <span class="chip" title="Controlado por horímetro (horas), não por km">horímetro</span>' : ''}</td>
+        <td>${veicHtml(p.placa)}${p.controlaPorHorimetro ? ' <span class="chip" title="Controlado por horímetro (horas), não por km">horímetro</span>' : ''}</td>
         <td style="text-align:right">${num(p.litros)} L</td>
         <td style="text-align:right">${p.kmRodados > 0 ? num(p.kmRodados)+' km' : '—'}</td>
         <td style="text-align:right${p.kmL != null && p.kmL < 2 ? ';color:var(--alerta)' : ''}">
@@ -1050,8 +1058,8 @@ function _renderAbastDetalhes(det) {
 
     if (filtroEl) {
       filtroEl.addEventListener('input', () => {
-        const q = filtroEl.value.trim().toUpperCase();
-        placasFiltradas = q ? det.placas.filter((p) => p.placa.toUpperCase().includes(q)) : [...det.placas];
+        const q = filtroEl.value.trim().toLowerCase();
+        placasFiltradas = q ? det.placas.filter((p) => veicBusca(p.placa).includes(q)) : [...det.placas];
         pagAtual = 0;
         renderPagina();
       });
@@ -1160,7 +1168,7 @@ function _preencherFiltrosAbast(opcoes) {
   // Placa
   const placas = opcoes.placas || [];
   selPlaca.innerHTML = '<option value="">Todas</option>' +
-    placas.map((p) => `<option value="${esc(p)}"${_abastFiltros.placa===p?' selected':''}>${esc(p)}</option>`).join('');
+    placas.map((p) => `<option value="${esc(p)}"${_abastFiltros.placa===p?' selected':''}>${esc(veicTexto(p))}</option>`).join('');
 
   // Posto
   const postos = opcoes.postos || [];
@@ -1248,7 +1256,7 @@ function manutBusca(base) {
   if (!_manutBusca) return base;
   const q = _manutBusca.toLowerCase();
   return base.filter((r) =>
-    (r.placa || '').toLowerCase().includes(q) ||
+    veicBusca(r.placa).includes(q) ||
     (r.item  || '').toLowerCase().includes(q) ||
     (r.fornecedor || '').toLowerCase().includes(q) ||
     (r.modelo || '').toLowerCase().includes(q) ||
@@ -1333,7 +1341,7 @@ function htmlManutencaoShell() {
         </select>
       </div>
       <div class="manut-filtro-grupo">
-        <span class="manut-filtro-label">Placa do Veículo</span>
+        <span class="manut-filtro-label">Veículo</span>
         <select class="manut-sel" id="mf-placa"><option value="">Todas</option></select>
       </div>
       <div class="manut-filtro-grupo" style="flex:1;min-width:200px">
@@ -1440,16 +1448,16 @@ function htmlManutencaoShell() {
 function popularSelectsManut() {
   if (!_manutDados) return;
   const uniq = (campo) => [...new Set(_manutDados.map((r) => r[campo]))].filter(Boolean).sort();
-  const preencherSel = (id, vals) => {
+  const preencherSel = (id, vals, nome = (v) => v) => {
     const el = document.getElementById(id);
     if (!el) return;
     const val = el.value;
     // limpa opções extras
     while (el.options.length > 1) el.remove(1);
-    vals.forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = v; el.appendChild(o); });
+    vals.forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = nome(v); el.appendChild(o); });
     el.value = val;
   };
-  preencherSel('mf-placa', uniq('placa'));
+  preencherSel('mf-placa', uniq('placa'), veicTexto);
 
   // Meses únicos ordenados, exibidos como "MMM/YYYY" mas valor "YYYY-MM"
   const MESES_PT = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
@@ -1521,7 +1529,7 @@ function renderManutCharts(df) {
   const altVeic = Math.max(260, grpV.length * 32 + 60);
   document.getElementById('mchart-veic-wrap').style.height = altVeic + 'px';
   criarChart('mchart-veic', optsBarHoriz(
-    grpV.map((x) => x[0]),
+    grpV.map((x) => veicCurto(x[0])),
     grpV.map((x) => x[1]),
     grpV.map((_, i) => i === 0 ? '#F7931E' : PAL_GRAFICO[i % PAL_GRAFICO.length] + 'cc')
   ));

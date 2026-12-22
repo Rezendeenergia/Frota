@@ -24,6 +24,7 @@ import {
   sb, q, texto, dataIso, numero, hojeSantarem, placaLimpa, listaEmails, permitido,
   lerArquivoBase64, subirArquivo, enviarArquivo, enviarEmail, htmlEmail, moedaBr, dataBr,
 } from './frotaComum.js';
+import { identificar, placaDe } from './veiculoId.js';
 import { FORMAS_PAGAMENTO } from './comprasRua.js';
 import { acessoCompleto, aprovador, ehSolicitante, exigir, modoAcessos, pessoasComCargo, recusar, temCargo } from './acessos.js';
 
@@ -125,7 +126,7 @@ async function atualizar(id, statusEsperado, dados) {
 export function validarInsercao(c, hoje = hojeSantarem()) {
   const erros = [];
   const placa = placaLimpa(c.placa);
-  if (!placa) erros.push('Escolha a placa.');
+  if (!placa) erros.push('Escolha o veículo (TAG ou placa).');
   const tipo = texto(c.tipo, 20).toLowerCase();
   if (!TIPOS_OS.includes(tipo)) erros.push('Escolha o tipo (corretiva, preventiva ou preditiva).');
   const descricao = texto(c.descricao, 2000);
@@ -149,8 +150,9 @@ export function validarInsercao(c, hoje = hojeSantarem()) {
 
 async function avisar(tipo, os, base, extra = {}) {
   const link = `${base}/frota?aba=manutencao&sub=os&os=${os.id}`;
+  const veic = await identificar(os.placa);
   const linhas = [
-    ['OS', os.numero], ['Placa', os.placa], ['Tipo', os.tipo], ['Centro de custo', os.centro_custo || '—'],
+    ['OS', os.numero], ...veic.linhas, ['Tipo', os.tipo], ['Centro de custo', os.centro_custo || '—'],
     ['Descrição', os.descricao],
   ];
   if (tipo === 'aprovacao') {
@@ -161,7 +163,7 @@ async function avisar(tipo, os, base, extra = {}) {
     return enviarEmail({
       para: aprovadoresPara(menor),
       tipo: 'os_aprovacao',
-      assunto: `Aprovar cotação: ${os.numero} · ${os.placa}`,
+      assunto: `Aprovar cotação: ${os.numero} · ${veic.curto}`,
       html: htmlEmail(`Cotação para aprovar — ${os.numero}`, linhas, link, 'Abrir a OS para aprovar'),
     });
   }
@@ -275,6 +277,8 @@ export function registrarOs(r, autenticar) {
   r.post('/os', autenticar, gestor, json, async (req, res) => {
     try {
       const { erros, dados } = validarInsercao(req.body || {});
+      const veic = await placaDe(req.body?.placa); // aceita a TAG no lugar da placa
+      if (veic.erro) erros.push(veic.erro); else dados.placa = veic.placa;
       if (erros.length) return res.status(400).json({ erro: erros.join(' '), erros });
       const [os] = await sb('/rest/v1/frota_os?select=*', {
         method: 'POST', headers: { Prefer: 'return=representation' },
@@ -291,6 +295,8 @@ export function registrarOs(r, autenticar) {
     try {
       const id = idValido(req.params.id);
       const { erros, dados } = validarInsercao(req.body || {});
+      const veic = await placaDe(req.body?.placa); // aceita a TAG no lugar da placa
+      if (veic.erro) erros.push(veic.erro); else dados.placa = veic.placa;
       if (erros.length) return res.status(400).json({ erro: erros.join(' '), erros });
       const os = await atualizar(id, ['cotacao', 'pagamento', 'execucao'], dados);
       await historico(id, req.usuario.email, 'Corrigiu os dados da OS');

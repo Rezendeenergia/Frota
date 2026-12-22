@@ -1,5 +1,10 @@
 // Aba Locação: contratos de veículos e embarcações vêm do Custos Fixos.
 //
+// DESLIGADA a pedido do dono (dez/2026). Para voltar, troque
+// LOCACAO_DO_FINANCEIRO para true: a aba, os valores na aba Veículos e o custo
+// de locação nos Indicadores reaparecem. Os veículos locados continuam no
+// cadastro (Abast), com OS, plano e abastecimento, esteja ligada ou não.
+//
 // O Custos Fixos é outro sistema (outro Supabase). A frota lê só a função
 // frota.locacoes() de lá, com o usuário "frota_leitura", que não acessa mais
 // nada (database/006_custosfixos_frota_leitura.sql). A conexão vem da
@@ -11,6 +16,8 @@
 
 import pg from 'pg';
 import { sbTodos, hojeSantarem } from './frotaComum.js';
+
+export const LOCACAO_DO_FINANCEIRO = false;
 
 const DB_URL = process.env.CUSTOSFIXOS_DB_URL || '';
 const CACHE_MS = 10 * 60 * 1000;
@@ -165,9 +172,9 @@ export function montarLocacao(contratos, cadastro, hoje = hojeSantarem()) {
   };
 }
 
-/** Lê o Custos Fixos + cadastro do Abast. Devolve null se não estiver configurado. */
+/** Lê o Custos Fixos + cadastro do Abast. Devolve null se estiver desligado ou não configurado. */
 export async function carregarLocacao({ force = false } = {}) {
-  if (!DB_URL) return null;
+  if (!LOCACAO_DO_FINANCEIRO || !DB_URL) return null;
   if (!force && cache && Date.now() - cacheAt < CACHE_MS) return cache;
   const [{ rows }, cadastro] = await Promise.all([
     conexao().query('select * from frota.locacoes()'),

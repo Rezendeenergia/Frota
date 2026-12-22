@@ -23,6 +23,7 @@ import {
   sb, q, texto, dataIso, numero, hojeSantarem, enviarEmail, htmlEmail,
   moedaBr, dataBr, BUCKET, TIPOS_ARQUIVO, MAX_ARQUIVO,
 } from './frotaComum.js';
+import { identificar, placaDe } from './veiculoId.js';
 import { recusar, temCargo } from './acessos.js';
 
 const TABELA = 'frota_compras_rua';
@@ -56,7 +57,7 @@ export function validarCompra(c, hoje = hojeSantarem()) {
   else if (data > hoje) erros.push('A data da compra não pode ser no futuro.');
 
   const placa = texto(c.placa, 20).toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  if (!placa) erros.push('Escolha a placa.');
+  if (!placa) erros.push('Escolha o veículo (TAG ou placa).');
 
   const categoria = texto(c.categoria, 60);
   if (!CATEGORIAS.includes(categoria)) erros.push('Escolha a categoria.');
@@ -98,17 +99,18 @@ const podeConferir = (email) => temCargo('solicitante', 'FROTA_CONFERENTES', ema
 
 // ---------------- E-mail de aviso (opcional) ----------------
 async function avisarPorEmail(reg, linkBase) {
+  const veic = await identificar(reg.placa);
   const linhas = [
-    ['Placa', reg.placa], ['Data', dataBr(reg.data_compra)], ['Categoria', reg.categoria],
+    ...veic.linhas, ['Data', dataBr(reg.data_compra)], ['Categoria', reg.categoria],
     ['O que foi comprado', reg.descricao], ['Fornecedor', reg.fornecedor + (reg.cidade ? ` (${reg.cidade})` : '')],
     ['Valor', moedaBr(reg.valor)], ['Pagamento', reg.forma_pagamento], ['KM', reg.km ?? '—'],
     ['Nota', reg.numero_nota || '—'], ['Lançado por', reg.criado_por_nome || reg.criado_por_email],
   ];
   await enviarEmail({
     para: process.env.FROTA_EMAIL_AVISO,
-    assunto: `Compra na rua: ${reg.placa} · ${moedaBr(reg.valor)} · ${reg.fornecedor}`,
+    assunto: `Compra na rua: ${veic.curto} · ${moedaBr(reg.valor)} · ${reg.fornecedor}`,
     tipo: 'compra_rua',
-    html: htmlEmail(`Nova compra na rua — ${reg.placa}`, linhas, `${linkBase}/frota?aba=compras`, 'Abrir na Central da Frota para conferir'),
+    html: htmlEmail(`Nova compra na rua — ${veic.curto}`, linhas, `${linkBase}/frota?aba=compras`, 'Abrir na Central da Frota para conferir'),
   });
 }
 
@@ -164,6 +166,8 @@ export function registrarComprasRua(r, autenticar) {
     try {
       const corpo = req.body || {};
       const { erros, dados } = validarCompra(corpo);
+      const veic = await placaDe(corpo.placa); // aceita a TAG no lugar da placa
+      if (veic.erro) erros.push(veic.erro); else dados.placa = veic.placa;
 
       const tipo = String(corpo.arquivoTipo || '').toLowerCase();
       const bytes = corpo.arquivoBase64 ? new Uint8Array(Buffer.from(String(corpo.arquivoBase64), 'base64')) : null;

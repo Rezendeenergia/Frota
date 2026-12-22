@@ -22,6 +22,7 @@ import {
   sb, sbTodos, q, texto, dataIso, numero, hojeSantarem, placaLimpa,
   enviarEmail, escHtml, dataBr,
 } from './frotaComum.js';
+import { identificar, placaDe } from './veiculoId.js';
 import { ehSolicitante, exigir } from './acessos.js';
 
 export const SERVICOS_SUGERIDOS = [
@@ -372,9 +373,11 @@ export async function enviarAlertaPlano(base) {
     g.tipo === 'dias' ? (g.falta <= 0 ? `venceu em ${dataBr(g.proximo)}` : `vence em ${dataBr(g.proximo)}`)
       : g.tipo === 'km' ? (g.falta <= 0 ? `passou ${Math.abs(g.falta).toLocaleString('pt-BR')} km` : `faltam ${g.falta.toLocaleString('pt-BR')} km`)
         : (g.falta <= 0 ? `passou ${Math.abs(g.falta)} h` : `faltam ${g.falta} h`)).join(' · ');
+  const ident = {};
+  for (const i of [...vencidos, ...proximos]) ident[i.placa] ||= await identificar(i.placa);
   const tabela = (lista, cor) => `<table cellpadding="6" style="border-collapse:collapse;width:100%">
-    <tr style="background:#f4f4f6"><th align="left">Placa</th><th align="left">Serviço</th><th align="left">Situação</th><th align="left">OS</th></tr>
-    ${lista.map((i) => `<tr><td style="border-bottom:1px solid #eee"><b>${escHtml(i.placa)}</b><br><span style="color:#667;font-size:12px">${escHtml(i.veiculo?.modelo || '')}</span></td>
+    <tr style="background:#f4f4f6"><th align="left">Veículo</th><th align="left">Serviço</th><th align="left">Situação</th><th align="left">OS</th></tr>
+    ${lista.map((i) => `<tr><td style="border-bottom:1px solid #eee"><b>${escHtml(ident[i.placa].curto)}</b><br><span style="color:#667;font-size:12px">${escHtml([ident[i.placa].modelo, ident[i.placa].cor].filter(Boolean).join(' · '))}</span></td>
       <td style="border-bottom:1px solid #eee">${escHtml(i.servico)}</td>
       <td style="border-bottom:1px solid #eee;color:${cor}">${escHtml(falta(i))}</td>
       <td style="border-bottom:1px solid #eee">${i.os_aberta_id ? 'aberta' : '—'}</td></tr>`).join('')}</table>`;
@@ -654,7 +657,8 @@ function registrarAgendamentos(r, autenticar, gestor, json) {
   r.post('/plano/agendar', autenticar, gestor, json, async (req, res) => {
     try {
       const c = req.body || {};
-      const placa = placaLimpa(c.placa);
+      const { placa, erro } = await placaDe(c.placa); // aceita a TAG no lugar da placa
+      if (erro) throw erroUso(erro);
       if (!placa) throw erroUso('Escolha o veículo.');
       const data = dataIso(c.data);
       if (!data) throw erroUso('Informe a data do retorno.');

@@ -7,7 +7,8 @@
 //   ABASTECIMENTO_API_URL / ABASTECIMENTO_API_KEY — já usadas pelo painel TV
 
 import { fetchAbastecimento } from './abastecimentoService.js';
-import { carregarLocacao } from './locacaoCustosFixos.js';
+import { carregarLocacao, LOCACAO_DO_FINANCEIRO } from './locacaoCustosFixos.js';
+import { carregarFrota } from './veiculos.js';
 
 const SHARE_URL = process.env.VEICULOS_SHARE_URL || '';
 
@@ -166,7 +167,37 @@ function agruparComValor(lista, campoChave, campoValor) {
 // Ponto de entrada principal
 // --------------------------------------------------------------------------
 
+/** Indicadores só com o cadastro da frota (locação do Financeiro desligada). */
+export function indicadoresDoCadastro(itens) {
+  const locados = itens.filter((v) => v.propriedade === 'LOCADO');
+  const proprios = itens.filter((v) => v.propriedade === 'PRÓPRIO');
+  return {
+    totalVeiculos: itens.length,
+    totalLocados: locados.length,
+    totalProprios: proprios.length,
+    valorImobilizado: somarValor(proprios, 'valorNfFipe'),
+    porTipo: agrupar(itens, 'categoria'),
+  };
+}
+
+async function fetchFrotaDoCadastro(periodo) {
+  const [frota, abastecimento] = await Promise.all([
+    carregarFrota().catch((err) => {
+      console.error('[frota] cadastro:', err?.message || err);
+      return { itens: null };
+    }),
+    fetchAbastecimento(periodo).catch((err) => ({ disponivel: false, motivo: String(err?.message || err) })),
+  ]);
+  return {
+    geradoEm: new Date().toISOString(),
+    erroVeiculos: frota.itens ? null : 'Não foi possível ler o cadastro de veículos agora.',
+    indicadores: frota.itens ? indicadoresDoCadastro(frota.itens) : {},
+    abastecimento,
+  };
+}
+
 export async function fetchFrota(periodo = '30dias') {
+  if (!LOCACAO_DO_FINANCEIRO) return fetchFrotaDoCadastro(periodo);
   const [veiculos, abastecimento, custosFixos] = await Promise.all([
     getVeiculos(),
     fetchAbastecimento(periodo).catch((err) => ({ disponivel: false, motivo: String(err?.message || err) })),
