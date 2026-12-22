@@ -342,11 +342,16 @@ function _plCalendario() {
   if (_pl.diaAberto) abrir(_pl.diaAberto);
 }
 
-/** Serviços a fazer num retorno: vencidos, próximos e os que vencem até 60 dias depois do retorno. */
+/**
+ * Serviços a fazer num retorno: os que já vencem até a data do retorno; se
+ * nenhum vence, só os do próximo marco (ex.: 500 h), não o plano inteiro.
+ */
 function _plItensDoRetorno(a) {
-  const limite = new Date(Date.parse(`${a.data}T12:00:00Z`) + 60 * 86400000).toISOString().slice(0, 10);
-  return _pl.dados.itens.filter((i) => i.placa === a.placa && i.ativo !== false
-    && (['vencido', 'proximo'].includes(i.situacao) || (i.previsto && i.previsto <= limite)));
+  const itens = _pl.dados.itens.filter((i) => i.placa === a.placa && i.ativo !== false && (i.previsto || i.situacao === 'vencido'));
+  const devidos = itens.filter((i) => i.situacao === 'vencido' || i.previsto <= a.data);
+  if (devidos.length) return devidos;
+  const prox = itens.map((i) => i.previsto).sort()[0];
+  return prox ? itens.filter((i) => i.previsto === prox) : [];
 }
 
 /** Detalhe de uma revisão (um veículo num dia): serviços, OS única e "feito". */
@@ -784,7 +789,7 @@ async function _plVeiculos(recarregar = false) {
   }));
 }
 
-/** Próxima revisão do veículo: o conjunto de serviços previstos para a data mais próxima. */
+/** Próxima revisão do veículo: só os serviços do marco mais próximo (ex.: 500 h), mais os vencidos. */
 function _plProxRevisao(placa) {
   const hoje = _pl.dados?.hoje;
   const itens = (_pl.dados?.itens || []).filter((i) => i.placa === placa && i.previsto);
@@ -917,7 +922,7 @@ function _plModeloForm(m) {
         <div class="cr-campo"><label>Observação</label><input name="obs" maxlength="500" value="${esc(mod.obs || '')}" ${pode ? '' : 'disabled'}></div>
       </div>
       <p class="cr-ajuda">Intervalo: preencha horas, KM e/ou dias (vence o que chegar primeiro). “Só uma vez” = serviço das primeiras horas (amaciamento).
-        Checagens diárias e “quando necessário” ficam como checklist e não entram no calendário.</p>
+        Checagens diárias (10 h) vão só para o celular do operador; “quando necessário” não entra no calendário nem na OS sozinho.</p>
       <div class="tabela-wrap"><table class="cr-tabela" id="plModItens">
         <thead><tr><th>Serviço</th><th>Grupo</th><th>Tipo</th><th>Horas</th><th>KM</th><th>Dias</th><th>Só uma vez</th><th></th></tr></thead>
         <tbody>${(mod.itens.length ? mod.itens : [{}]).map(linha).join('')}</tbody></table></div>
