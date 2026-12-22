@@ -40,7 +40,8 @@ function htmlGestao(d) {
   const os = d.os || {};
   const compras = d.compras || {};
   const emails = d.emails || {};
-  const erros = [plano, os, compras, emails].map(_gErro).join('');
+  const usos = d.usos; // null = ainda não ativado no banco
+  const erros = [plano, os, compras, emails, usos].map(_gErro).join('');
 
   const paraAprovar = os.paraAprovar || [];
   const emCotacao = os.emCotacao || [];
@@ -53,6 +54,7 @@ function htmlGestao(d) {
       ${!os.erro ? _gCard('OS em cotação', emCotacao.length, '', 'ainda sem pedido de aprovação', '/frota?aba=manutencao&sub=os') : ''}
       ${!os.erro ? _gCard('Aprovadas sem pagamento', pagamento.length, pagamento.length ? 'laranja' : '', 'esperando o financeiro', _filasTelas.pagamentos ? '/frota?aba=pagamentos' : '/frota?aba=manutencao&sub=os') : ''}
       ${!compras.erro ? _gCard('Compras a conferir', compras.aConferir ?? 0, compras.aConferir ? 'laranja' : '', compras.aConferir ? moeda(compras.valor) + (compras.maisAntiga ? ' · desde ' + _gDataBr(compras.maisAntiga) : '') : 'tudo conferido', '/frota?aba=compras') : ''}
+      ${usos && !usos.erro ? _gCard('Veículos em uso', usos.emUso, usos.naoDevolvidos ? 'laranja' : '', usos.naoDevolvidos ? `${usos.naoDevolvidos} sem devolução para conferir` : 'nenhuma devolução esquecida', '/frota?aba=uso') : ''}
       ${!emails.erro ? _gCard('E-mails enviados', emails.total ?? 0, emails.falhas ? 'alerta' : '', `últimos ${emails.dias || 30} dias${emails.falhas ? ` · ${emails.falhas} com falha` : ''}`) : ''}
     </div>`;
 
