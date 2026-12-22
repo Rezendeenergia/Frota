@@ -23,6 +23,7 @@ import { registrarVeiculos } from './veiculos.js';
 import { registrarVeiculoId } from './veiculoId.js';
 import { LOCACAO_DO_FINANCEIRO } from './locacaoCustosFixos.js';
 import { registrarChecagem } from './checagemDiaria.js';
+import { registrarUsos } from './usoVeiculos.js';
 import { atualizarAcessos, cargosDe, ehSolicitante, exigir, modoAcessos } from './acessos.js';
 import { lerBorderoPdf, compararMedicao, validarEntrada, gerarXlsx, PdfSemTextoError } from './medicao.js';
 
@@ -202,6 +203,8 @@ export function criarRouterFrota() {
   registrarVeiculoId(r, autenticar);
   // Checagem diária das máquinas (celular pelo QR, sem login; fotos).
   registrarChecagem(r, autenticar);
+  // Uso dos veículos: pegar e devolver pelo mesmo QR (sem login) e a tela do setor.
+  registrarUsos(r, autenticar);
   r.use(express.json());
 
   // Verificar sessão atual

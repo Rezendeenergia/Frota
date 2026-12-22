@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <title>Checagem diária — Rezende Energia</title>
+  <title>Checagem e uso do veículo — Rezende Energia</title>
   <link rel="icon" href="/img/favicon.png">
   <script src="/js/rezende-tema.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
@@ -52,12 +52,17 @@
     .rodape .prog { flex: 1; font-size: 14px; color: var(--texto-2); }
     .principal { font: inherit; font-weight: 700; font-size: 17px; padding: 13px 18px; border: 0; border-radius: var(--raio, 10px); background: var(--laranja); color: var(--sobre-laranja, #fff); }
     .principal:disabled { opacity: .5; }
+    .opcao { display: block; width: 100%; text-align: left; font: inherit; padding: 14px; margin-bottom: 10px; border-radius: var(--raio, 10px); border: 2px solid var(--linha-forte); background: var(--sup); color: var(--texto); }
+    .opcao b { display: block; font-size: 17px; }
+    .opcao span { font-size: 14px; color: var(--texto-2); }
+    .opcao.destaque { border-color: var(--laranja); background: var(--laranja-fundo); }
+    .voltar { font: inherit; font-weight: 600; background: none; border: 0; color: var(--texto-2); padding: 4px 0 12px; }
   </style>
 </head>
 <body>
   <header>
     <img src="/img/logo-rezende-branca.png" alt="Rezende">
-    <div><div class="t">Checagem diária</div><div class="s">Antes de começar a trabalhar ou de sair com o veículo</div></div>
+    <div><div class="t" id="titulo">Checagem diária</div><div class="s" id="subtitulo">Antes de começar a trabalhar ou de sair com o veículo</div></div>
   </header>
   <main id="app"><div class="card">Carregando…</div></main>
   <div class="rodape" id="rodape" style="display:none">
@@ -69,8 +74,21 @@
   const api = `/api/frota/checagem-publica/${encodeURIComponent(token)}`;
   const app = document.getElementById('app');
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const semZeros = (v) => String(v).trim().toUpperCase().replace(/^0+/, '');
   const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
   let dados = null; let selfie = null; const resp = {}; const lados = {};
+  // O que a pessoa vai fazer: 'checagem' (só a checagem do dia), 'pegar' ou 'devolver'.
+  let modo = 'checagem'; let itensTela = [];
+  const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Santarem' });
+  const cabecalho = () => `<div class="placa">${esc(dados.tag || dados.placa)}</div><div class="sub">${esc([dados.tag && dados.tag !== dados.placa ? dados.placa : '', dados.modelo, dados.cor].filter(Boolean).join(' · '))}</div>`;
+  // Na devolução, o KM é comparado com o de quando pegou.
+  const kmRef = () => (modo === 'devolver' ? dados.uso.km : dados.kmAtual);
+  const TEXTOS = {
+    checagem: { titulo: 'Checagem diária', sub: 'Antes de começar a trabalhar ou de sair com o veículo', enviar: 'Enviar' },
+    pegar: { titulo: 'Pegar o veículo', sub: 'Antes de sair com o veículo', enviar: 'Pegar o veículo' },
+    devolver: { titulo: 'Devolver o veículo', sub: 'Ao terminar de usar o veículo', enviar: 'Devolver' },
+  };
+  function titulo(t, sub) { document.getElementById('titulo').textContent = t; document.getElementById('subtitulo').textContent = sub; }
   const ehKm = () => dados.medida === 'km';
   const opcional = (item) => dados.seTiver && item.endsWith(dados.seTiver);
 
@@ -93,17 +111,19 @@
   }
 
   function progresso() {
-    const total = dados.itens.length; const feitos = dados.itens.filter((_, i) => resp[i]?.ok !== undefined || resp[i]?.na).length;
-    const prob = dados.itens.filter((_, i) => resp[i]?.ok === false).length;
+    const total = itensTela.length; const feitos = itensTela.filter((_, i) => resp[i]?.ok !== undefined || resp[i]?.na).length;
+    const prob = itensTela.filter((_, i) => resp[i]?.ok === false).length;
     const fotos = (dados.lados || []).filter((l) => lados[l.id]).length;
-    document.getElementById('prog').textContent = `${feitos} de ${total} marcados${prob ? ` · ${prob} com problema` : ''}${dados.lados?.length ? ` · fotos ${fotos}/${dados.lados.length}` : ''}`;
+    document.getElementById('prog').textContent = [
+      total ? `${feitos} de ${total} marcados` : '', prob ? `${prob} com problema` : '', dados.lados?.length ? `fotos ${fotos}/${dados.lados.length}` : '',
+    ].filter(Boolean).join(' · ');
   }
 
   function desenharItem(i) {
     const el = document.getElementById(`it${i}`); const r = resp[i] || {};
-    const opc = opcional(dados.itens[i]);
+    const opc = opcional(itensTela[i]);
     el.className = `item${r.na ? ' na' : r.ok === true ? ' ok' : r.ok === false ? ' prob' : ''}`;
-    el.innerHTML = `<div class="nome">${esc(opc ? dados.itens[i].slice(0, -dados.seTiver.length).trim() : dados.itens[i])}</div>
+    el.innerHTML = `<div class="nome">${esc(opc ? itensTela[i].slice(0, -dados.seTiver.length).trim() : itensTela[i])}</div>
       <div class="bts${opc ? ' tres' : ''}"><button data-v="1" class="${r.ok === true ? 'sel-ok' : ''}">✓ OK</button><button data-v="0" class="${r.ok === false ? 'sel-prob' : ''}">⚠ Problema</button>${opc ? `<button data-v="na" class="${r.na ? 'sel-na' : ''}">Não tem</button>` : ''}</div>
       ${r.ok === false ? `<div class="extra"><textarea placeholder="O que você viu? (ex.: vazando óleo na mangueira)">${esc(r.obs || '')}</textarea>
         <div class="foto"><label class="bt">📷 ${r.foto ? 'Trocar foto' : 'Tirar foto'}<input type="file" accept="image/*" capture="environment" hidden></label>${r.foto ? `<img src="${r.foto.previa}" alt="">` : ''}</div></div>` : ''}`;
@@ -119,29 +139,52 @@
     };
   }
 
+  // Alguém está com o veículo: devolver, continuar com ele ou passar para outra pessoa.
+  function escolha() {
+    const u = dados.uso; const falta = !dados.feitasHoje.length;
+    titulo('Uso do veículo', 'Escolha o que você vai fazer');
+    document.getElementById('rodape').style.display = 'none';
+    app.innerHTML = `<div class="card">${cabecalho()}
+        <div class="aviso">Em uso pela matrícula <b>${esc(u.matricula)}</b> desde ${dataHora(u.desde)}.</div></div>
+      <button class="opcao destaque" data-modo="devolver"><b>Devolver o veículo</b><span>KM do painel e 4 fotos.</span></button>
+      ${falta ? `<button class="opcao" data-modo="checagem"><b>Continuo com ele: fazer a checagem de hoje</b><span>Para a matrícula ${esc(u.matricula)}. Obrigatória todo início de dia.</span></button>` : ''}
+      <button class="opcao" data-modo="pegar"><b>Sou outra pessoa: pegar o veículo</b><span>O uso da matrícula ${esc(u.matricula)} será fechado e o setor de frota será avisado de que não houve devolução.</span></button>`;
+    app.querySelectorAll('[data-modo]').forEach((b) => b.onclick = () => { modo = b.dataset.modo; tela(); window.scrollTo(0, 0); });
+  }
+
   function tela() {
+    // A checagem do dia vai junto com quem pega primeiro; depois, só as fotos.
+    itensTela = modo === 'checagem' || (modo === 'pegar' && !dados.feitasHoje.length) ? dados.itens : [];
+    for (const k of Object.keys(resp)) delete resp[k];
+    for (const k of Object.keys(lados)) delete lados[k];
+    selfie = null;
+    titulo(TEXTOS[modo].titulo, TEXTOS[modo].sub);
+    const bt = document.getElementById('enviar'); bt.disabled = false; bt.textContent = TEXTOS[modo].enviar;
+    const pedeSelfie = modo !== 'devolver';
     const mat = localStorage.getItem('checagem_matricula') || '';
     const feitas = dados.feitasHoje || [];
-    app.innerHTML = `<div class="card"><div class="placa">${esc(dados.tag || dados.placa)}</div><div class="sub">${esc([dados.tag && dados.tag !== dados.placa ? dados.placa : '', dados.modelo, dados.cor].filter(Boolean).join(' · '))}</div>
-        ${feitas.length ? `<div class="aviso">Já feita hoje por ${feitas.map((f) => `${esc(f.operador)} às ${hora(f.feito_em)}`).join(', ')}. Pode fazer de novo se trocou de turno.</div>` : ''}
+    app.innerHTML = `${dados.uso ? '<button class="voltar" id="voltar">‹ Voltar</button>' : ''}<div class="card">${cabecalho()}
+        ${modo === 'pegar' && itensTela.length ? '<div class="aviso">Você é o primeiro a usar este veículo hoje, então faça também a checagem diária, no fim desta tela.</div>' : ''}
+        ${feitas.length && modo === 'checagem' ? `<div class="aviso">Já feita hoje por ${feitas.map((f) => `${esc(f.operador)} às ${hora(f.feito_em)}`).join(', ')}. Pode fazer de novo se trocou de turno.</div>` : ''}
         <label for="op">Sua matrícula</label><input id="op" value="${esc(mat)}" placeholder="Ex.: 1234" autocomplete="off">
-        <label>Sua foto</label>
+        ${pedeSelfie ? `<label>Sua foto</label>
         <div class="foto"><label class="bt" id="selfieBt">🤳 Tirar minha foto<input type="file" id="selfie" accept="image/*" capture="user" hidden></label><img id="selfiePrev" alt="" hidden></div>
-        <div class="sub" style="margin-top:4px">A foto mostra quem fez a checagem. Tire com o rosto aparecendo.</div>
+        <div class="sub" style="margin-top:4px">A foto mostra quem ${modo === 'pegar' ? 'pegou o veículo' : 'fez a checagem'}. Tire com o rosto aparecendo.</div>` : ''}
         ${ehKm()
-          ? `<label for="hor">KM agora (painel)</label><input id="hor" inputmode="numeric" placeholder="${dados.kmAtual ? `Último: ${Number(dados.kmAtual).toLocaleString('pt-BR')} km` : 'Ex.: 85230'}">`
+          ? `<label for="hor">KM agora (painel)</label><input id="hor" inputmode="numeric" placeholder="${kmRef() ? `Último: ${Number(kmRef()).toLocaleString('pt-BR')} km` : 'Ex.: 85230'}">`
           : `<label for="hor">Horímetro agora</label><input id="hor" inputmode="decimal" placeholder="${dados.horimetroAtual ? `Último: ${String(dados.horimetroAtual).replace('.', ',')} h` : 'Ex.: 1250,5'}">`}
         <div id="avisoHor"></div></div>
       ${dados.lados?.length ? `<h2>Fotos do veículo (obrigatórias)</h2>
         <div class="sub" style="margin:0 4px">Uma foto de cada lado, com o veículo inteiro aparecendo.</div>
         <div class="lados">${dados.lados.map((l) => `<label class="lado" id="lado-${l.id}"><span>📷 ${esc(l.nome)}</span><input type="file" accept="image/*" capture="environment" hidden data-lado="${l.id}"></label>`).join('')}</div>` : ''}
-      <h2>Itens (${dados.itens.length})</h2>
-      ${dados.itens.map((_, i) => `<div id="it${i}"></div>`).join('')}
-      <label for="obsg">Observação geral (opcional)</label><textarea id="obsg"></textarea>
+      ${itensTela.length ? `<h2>Checagem diária (${itensTela.length} itens)</h2>` : ''}
+      ${itensTela.map((_, i) => `<div id="it${i}"></div>`).join('')}
+      <label for="obsg">Observação${modo === 'checagem' ? ' geral' : ''} (opcional)</label><textarea id="obsg" ${modo === 'checagem' ? '' : 'placeholder="Ex.: risco na porta, barulho no motor"'}></textarea>
       <div id="erro"></div>`;
-    dados.itens.forEach((_, i) => desenharItem(i));
+    itensTela.forEach((_, i) => desenharItem(i));
+    if (dados.uso) document.getElementById('voltar').onclick = escolha;
     const sf = document.getElementById('selfie');
-    sf.onchange = async () => {
+    if (sf) sf.onchange = async () => {
       if (!sf.files[0]) return;
       try {
         selfie = await reduzir(sf.files[0]);
@@ -164,8 +207,8 @@
     const hor = document.getElementById('hor');
     hor.oninput = () => {
       const v = Number(hor.value.replace(/\./g, '').replace(',', '.'));
-      const a = ehKm() ? dados.kmAtual : dados.horimetroAtual;
-      const estranho = ehKm() ? (v < a - 1 || v > a + 3000) : (v < a - 1 || v > a + 300);
+      const a = ehKm() ? kmRef() : dados.horimetroAtual;
+      const estranho = ehKm() ? (v < a || v > a + 3000) : (v < a - 1 || v > a + 300);
       document.getElementById('avisoHor').innerHTML = a && Number.isFinite(v) && v > 0 && estranho
         ? `<div class="aviso">O último ${ehKm() ? `KM foi ${Number(a).toLocaleString('pt-BR')}` : `horímetro foi ${String(a).replace('.', ',')} h`}. Confira se digitou certo.</div>` : '';
     };
@@ -173,45 +216,60 @@
     progresso();
   }
 
-  async function enviar() {
+  async function enviar(confirmaKm = false) {
     const erroEl = document.getElementById('erro'); erroEl.innerHTML = '';
     const matricula = document.getElementById('op').value.trim();
-    const faltam = dados.itens.filter((_, i) => resp[i]?.ok === undefined && !resp[i]?.na).length;
+    const faltam = itensTela.filter((_, i) => resp[i]?.ok === undefined && !resp[i]?.na).length;
     const semFoto = (dados.lados || []).filter((l) => !lados[l.id]);
     const mostrar = (m) => { erroEl.innerHTML = `<div class="erro">${esc(m)}</div>`; erroEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
     if (!matricula) return mostrar('Informe sua matrícula.');
-    if (!selfie) return mostrar('Tire a sua foto (botão "Tirar minha foto").');
+    if (modo !== 'devolver' && !selfie) return mostrar('Tire a sua foto (botão "Tirar minha foto").');
     if (!document.getElementById('hor').value.trim()) return mostrar(ehKm() ? 'Informe o KM.' : 'Informe o horímetro.');
     if (semFoto.length) return mostrar(`Falta a foto: ${semFoto.map((l) => l.nome.toLowerCase()).join(', ')}.`);
     if (faltam) return mostrar(`Falta marcar ${faltam} item(ns).`);
+    if (modo === 'devolver' && !confirmaKm && semZeros(matricula) !== semZeros(dados.uso.matricula)
+      && !confirm(`Quem pegou o veículo foi a matrícula ${dados.uso.matricula}. Devolver com a matrícula ${matricula}?`)) return;
     const bt = document.getElementById('enviar'); bt.disabled = true; bt.textContent = 'Enviando…';
     try {
       localStorage.setItem('checagem_matricula', matricula);
       const corpo = {
-        matricula, foto_operador: { base64: selfie.base64, tipo: selfie.tipo }, obs: document.getElementById('obsg').value,
+        matricula, ...(selfie ? { foto_operador: { base64: selfie.base64, tipo: selfie.tipo } } : {}), obs: document.getElementById('obsg').value,
         [ehKm() ? 'km' : 'horimetro']: document.getElementById('hor').value.trim(),
         fotos_lados: Object.fromEntries(Object.entries(lados).map(([k, f]) => [k, { base64: f.base64, tipo: f.tipo }])),
-        itens: dados.itens.map((item, i) => (resp[i].na ? { item, na: true }
-          : { item, ok: resp[i].ok, obs: resp[i].obs || '', foto: resp[i].ok === false && resp[i].foto ? { base64: resp[i].foto.base64, tipo: resp[i].foto.tipo } : null })),
+        ...(modo === 'devolver' ? { uso_id: dados.uso.id } : modo === 'pegar' ? { uso_visto: dados.uso?.id || null } : {}), ...(confirmaKm ? { confirma_km: true } : {}),
+        ...(itensTela.length ? { itens: itensTela.map((item, i) => (resp[i].na ? { item, na: true }
+          : { item, ok: resp[i].ok, obs: resp[i].obs || '', foto: resp[i].ok === false && resp[i].foto ? { base64: resp[i].foto.base64, tipo: resp[i].foto.tipo } : null })) } : {}),
       };
-      const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+      const r = await fetch(modo === 'checagem' ? api : `${api}/${modo}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
       const j = await r.json().catch(() => ({}));
+      if (j.confirmarKm) {
+        bt.disabled = false; bt.textContent = TEXTOS[modo].enviar;
+        if (confirm(`${j.erro} O KM está certo?`)) return enviar(true);
+        document.getElementById('hor').focus();
+        return;
+      }
       if (!r.ok) throw new Error(j.erro || 'Não foi possível enviar. Tente de novo.');
       document.getElementById('rodape').style.display = 'none';
       app.innerHTML = `<div class="card"><div class="placa">${esc(dados.tag || dados.placa)}</div>
-        <div class="ok-msg" style="margin-top:10px">✓ Checagem enviada. Obrigado!
-        ${j.problemas ? `<br><b>${j.problemas} problema(s)</b> foram avisados ao setor de frota.` : '<br>Tudo OK, bom trabalho.'}</div></div>`;
+        <div class="ok-msg" style="margin-top:10px">${{
+          checagem: '✓ Checagem enviada. Obrigado!',
+          pegar: '✓ O veículo está com você. Boa viagem!<br><b>Ao terminar, leia este mesmo QR code para devolver.</b>',
+          devolver: `✓ Veículo devolvido. Obrigado!${j.rodou > 0 ? `<br>Você rodou ${Number(j.rodou).toLocaleString('pt-BR')} km.` : ''}`,
+        }[modo]}
+        ${j.problemas ? `<br><b>${j.problemas} problema(s)</b> foram avisados ao setor de frota.` : modo === 'checagem' ? '<br>Tudo OK, bom trabalho.' : ''}</div></div>`;
       window.scrollTo(0, 0);
     } catch (e) {
-      mostrar(e.message); bt.disabled = false; bt.textContent = 'Enviar';
+      mostrar(e.message); bt.disabled = false; bt.textContent = TEXTOS[modo].enviar;
     }
   }
-  document.getElementById('enviar').onclick = enviar;
+  document.getElementById('enviar').onclick = () => enviar();
 
   fetch(api).then(async (r) => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.erro || 'Não foi possível abrir a checagem.');
-    dados = j; tela();
+    dados = j;
+    if (dados.usoAtivo && dados.uso) return escolha();
+    modo = dados.usoAtivo ? 'pegar' : 'checagem'; tela();
   }).catch((e) => { app.innerHTML = `<div class="erro">${esc(e.message)}</div>`; });
 })();
 </script>

@@ -6,6 +6,7 @@
 //   • OS para aprovar: status "cotacao" em que alguém clicou "Pedir aprovação"
 //     (linha "Pediu aprovação" no histórico), com a menor cotação e a alçada.
 //   • OS aprovadas esperando o financeiro pagar (status "pagamento").
+//   • Uso dos veículos: quantos estão em uso e os não devolvidos ainda sem conferência.
 //   • Compras da rua a conferir e e-mails enviados nos últimos 30 dias.
 //
 // Rota: GET /api/frota/indicadores/gestao (login da Central). Cada bloco
@@ -13,6 +14,7 @@
 
 import { sb, sbTodos, hojeSantarem } from './frotaComum.js';
 import { carregarPlano } from './planoManutencao.js';
+import { resumoUsos } from './usoVeiculos.js';
 import { limiteAprovacao, podeAprovar } from './manutencaoOs.js';
 
 const DIAS_EMAILS = 30;
@@ -144,7 +146,7 @@ export function registrarIndicadoresGestao(r, autenticar) {
     const email = req.usuario?.email || '';
     const desde = new Date(Date.now() - DIAS_EMAILS * 86400000).toISOString();
 
-    const [plano, os, compras, emails] = await Promise.all([
+    const [plano, os, compras, emails, usos] = await Promise.all([
       bloco('o plano de manutenção', async () => montarPlano((await carregarPlano()).itens)),
       bloco('as ordens de serviço', async () => {
         const { abertas, cotacoes, historico } = await lerOsAbertas();
@@ -161,9 +163,10 @@ export function registrarIndicadoresGestao(r, autenticar) {
       bloco('os e-mails enviados', async () => montarEmails(
         await sbTodos(`/rest/v1/frota_emails_log?select=enviado_em,tipo,ok&enviado_em=gte.${encodeURIComponent(desde)}&order=enviado_em.desc,id.desc`),
       )),
+      bloco('o uso dos veículos', resumoUsos),
     ]);
 
     res.set('Cache-Control', 'no-store');
-    res.json({ hoje, plano, os, compras, emails });
+    res.json({ hoje, plano, os, compras, emails, usos });
   });
 }
