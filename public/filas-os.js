@@ -61,6 +61,7 @@ function filasAvisoEntrada() {
 function _filasEstilo() {
   _crEstilo();
   _osEstilo();
+  _cadEstilo();
   if (document.getElementById('filas-estilo')) return;
   const st = document.createElement('style');
   st.id = 'filas-estilo';
@@ -124,21 +125,24 @@ function _filaTopo(o, extra) {
       <span class="esp"></span>
       <button class="cr-btn peq" data-fila-os="${o.id}">Ver a OS</button>
     </div>
-    <p class="fila-desc">${esc(o.descricao || '')}</p>`;
+    <p class="fila-desc">${esc(o.descricao || '')}</p>
+    <p class="fila-sub" style="margin:0 0 .5rem">Pedido ${esc(o.pedido)} · Obra: ${esc(obrasTexto(o))}</p>`;
 }
 
 function _filaAprovacoesHtml(fila) {
   const itens = fila.esperando.map((o) => `
     <article class="fila-item">
+      ${o.pendencias.length ? `<div class="cr-msg erro" style="margin:0 0 .6rem">Ainda não dá para aprovar. ${esc(o.pendencias.join(' '))}</div>` : ''}
       ${_filaTopo(o, `<span class="cr-chip cr-chip-aviso">Pedido ${o.diasEsperando ? 'há ' + _gDias(o.diasEsperando) : 'hoje'}</span>`)}
       ${o.cotacoes.map((c, i) => `
         <div class="os-cot">
           <div class="f"><b>${esc(c.fornecedor)}</b>${i === 0 && o.cotacoes.length > 1 ? ' <span class="cr-chip cr-chip-ok">Menor preço</span>' : ''}
+            ${c.itens.length ? `<div class="fila-sub">${c.itens.map((x) => `${_cadNum(x.quantidade)} × ${esc(x.nome)}${x.valor_unitario != null ? ` a ${moeda(x.valor_unitario)}` : ''}`).join(' · ')}</div>` : ''}
             <div class="fila-sub">${[c.prazoDias != null ? `${c.prazoDias} dia(s)` : '', esc(c.obs || '')].filter(Boolean).join(' · ')}</div></div>
           <div class="v">${moeda(c.valor)}</div>
           ${c.temAnexo ? `<a class="cr-btn peq fila-orc" target="_blank" rel="noopener" href="/api/frota/os/${o.id}/cotacoes/${c.id}/anexo">Orçamento</a>` : ''}
-          ${c.possoAprovar ? `<button class="cr-btn peq principal" data-fila-aprovar="${c.id}" data-os="${o.id}">Aprovar</button>`
-            : fila.possoAprovar ? '<span class="cr-chip cr-chip-aviso">Acima do seu limite</span>' : ''}
+          ${c.possoAprovar && !o.pendencias.length ? `<button class="cr-btn peq principal" data-fila-aprovar="${c.id}" data-os="${o.id}">Aprovar</button>`
+            : fila.possoAprovar && !c.possoAprovar ? '<span class="cr-chip cr-chip-aviso">Acima do seu limite</span>' : ''}
         </div>`).join('')}
     </article>`).join('');
   return `
@@ -159,13 +163,15 @@ function _filaPagamentosHtml(fila) {
   const total = fila.esperando.reduce((s, o) => s + o.valor, 0);
   const itens = fila.esperando.map((o) => `
     <article class="fila-item">
-      ${_filaTopo(o, '')}
+      ${_filaTopo(o, pedidoHtml(o.pedido))}
       <div class="fila-topo">
         <div class="esp"><b>${esc(o.fornecedor || '')}</b>
           <div class="fila-sub">Aprovada em ${_crBr(o.aprovadoEm)}${o.aprovadoPor ? ` por ${esc(o.aprovadoPor.split('@')[0])}` : ''}</div></div>
         <span class="fila-valor">${moeda(o.valor)}</span>
         ${fila.possoPagar ? `<button class="cr-btn peq principal" data-fila-os="${o.id}">Registrar pagamento</button>` : ''}
       </div>
+      <dl class="os-dl" style="margin-top:.6rem">${[['Vencimento', _crBr(o.vencimento)], ...dadosPagamento(o.dadosFornecedor, o.aprovadoEm)]
+        .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     </article>`).join('');
   return `
     ${fila.possoPagar ? '' : '<div class="cr-ajuda" style="margin-bottom:.8rem">Você acompanha esta tela. Para registrar pagamento, é preciso ter o cargo Pagamento no Portal Rezende.</div>'}

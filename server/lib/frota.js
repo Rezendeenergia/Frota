@@ -17,6 +17,7 @@ import { registrarComprasRua } from './comprasRua.js';
 import { registrarOs, telasDe } from './manutencaoOs.js';
 import { registrarIndicadoresGestao } from './indicadoresGestao.js';
 import { registrarFilas } from './filasOs.js';
+import { registrarCadastros, podeCadastrar } from './cadastros.js';
 import { registrarPlano } from './planoManutencao.js';
 import { registrarVeiculos } from './veiculos.js';
 import { registrarVeiculoId } from './veiculoId.js';
@@ -191,6 +192,7 @@ export function criarRouterFrota() {
   registrarOs(r, autenticar);
   // Plano de manutenção (preventivas) e alerta diário.
   registrarFilas(r, autenticar);
+  registrarCadastros(r, autenticar);
   registrarPlano(r, autenticar);
   // Resumo da gestão da manutenção para a aba Indicadores.
   registrarIndicadoresGestao(r, autenticar);
@@ -207,7 +209,7 @@ export function criarRouterFrota() {
     const s = verificar(lerCookie(req, COOKIE));
     if (!s) return res.status(401).json({ erro: 'Sem sessão.' });
     await atualizarAcessos();
-    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e), telas: telasDe(s.e), locacao: LOCACAO_DO_FINANCEIRO });
+    res.json({ email: s.e, nome: s.n, modoAcessos: modoAcessos(), cargos: cargosDe(s.e), telas: { ...telasDe(s.e), cadastros: podeCadastrar(s.e) }, locacao: LOCACAO_DO_FINANCEIRO });
   });
 
   // Iniciar login Microsoft

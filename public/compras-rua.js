@@ -106,6 +106,7 @@ function _crAlvo() { return document.getElementById('manutSub') || document.getE
 
 async function renderComprasRua() {
   _crEstilo();
+  _cadEstilo();
   const el = _crAlvo();
   if (!_cr.opcoes) {
     el.innerHTML = '<div class="estado-global"><span class="spinner"></span> Carregando…</div>';
@@ -156,6 +157,7 @@ function _crDesenharForm() {
       <div class="cr-form cr-sucesso">
         <div class="big">✅</div>
         <h3>Compra registrada</h3>
+        <p>${pedidoHtml(u.pedido_numero)}</p>
         <p class="cr-intro">${esc(veicTexto(u.placa))} · ${esc(u.fornecedor)} · <b>${moeda(u.valor)}</b><br>
           O setor de frota vai conferir. Obrigado por avisar!</p>
         <div class="cr-botoes" style="justify-content:center">
@@ -443,7 +445,7 @@ function _crTabela() {
           acoes.push(`<button class="cr-btn peq" data-acao="a_conferir" data-id="${x.id}">Reabrir</button>`);
         }
         return `<tr>
-          <td>${_crBr(x.data_compra)}<div class="sub">por ${esc(x.criado_por_nome || x.criado_por_email)}</div></td>
+          <td>${_crBr(x.data_compra)}<div class="sub">pedido ${esc(x.pedido_numero)}</div><div class="sub">por ${esc(x.criado_por_nome || x.criado_por_email)}</div></td>
           <td>${veicHtml(x.placa)}${x.km ? `<div class="sub">KM ${Number(x.km).toLocaleString('pt-BR')}</div>` : ''}</td>
           <td>${esc(x.descricao)}<div class="sub">${esc(x.categoria)}${x.numero_nota ? ` · nota ${esc(x.numero_nota)}` : ''}</div></td>
           <td>${esc(x.fornecedor)}${x.cidade ? `<div class="sub">${esc(x.cidade)}</div>` : ''}</td>

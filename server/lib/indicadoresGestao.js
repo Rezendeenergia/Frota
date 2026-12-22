@@ -5,7 +5,7 @@
 //   • OS em cotação: status "cotacao" sem pedido de aprovação ainda.
 //   • OS para aprovar: status "cotacao" em que alguém clicou "Pedir aprovação"
 //     (linha "Pediu aprovação" no histórico), com a menor cotação e a alçada.
-//   • OS aprovadas esperando o pedido de pagamento (status "pagamento").
+//   • OS aprovadas esperando o financeiro pagar (status "pagamento").
 //   • Compras da rua a conferir e e-mails enviados nos últimos 30 dias.
 //
 // Rota: GET /api/frota/indicadores/gestao (login da Central). Cada bloco
@@ -41,11 +41,12 @@ export function montarOs(osAbertas, cotacoes, historico, { limite = null, email 
   const aguardandoPagamento = [];
   for (const os of osAbertas) {
     const base = {
-      id: os.id, numero: os.numero, placa: os.placa, tipo: os.tipo, descricao: os.descricao,
+      id: os.id, numero: os.numero, pedido: os.pedido_numero, obras: os.obras, semObra: os.sem_obra, centroCusto: os.centro_custo, placa: os.placa, tipo: os.tipo, descricao: os.descricao,
       oficina: os.oficina, dataEntrada: os.data_entrada, diasAberta: diasDesde(os.data_entrada, hoje),
     };
     if (os.status === 'pagamento') {
-      aguardandoPagamento.push({ ...base, fornecedor: os.fornecedor, valor: Number(os.valor_aprovado) || 0, aprovadoEm: os.aprovado_em, aprovadoPor: os.aprovado_por });
+      aguardandoPagamento.push({ ...base, fornecedor: os.fornecedor, fornecedorId: os.fornecedor_id, valor: Number(os.valor_aprovado) || 0,
+        formaPagamento: os.forma_pagamento, vencimento: os.vencimento, aprovadoEm: os.aprovado_em, aprovadoPor: os.aprovado_por });
       continue;
     }
     if (os.status !== 'cotacao') continue;
@@ -83,11 +84,11 @@ export function montarOs(osAbertas, cotacoes, historico, { limite = null, email 
 
 /** OS em cotação ou esperando pagamento, com as cotações e os pedidos de aprovação delas. */
 export async function lerOsAbertas() {
-  const abertas = await sb('/rest/v1/frota_os?select=id,numero,placa,tipo,descricao,oficina,data_entrada,status,fornecedor,valor_aprovado,aprovado_em,aprovado_por&status=in.(cotacao,pagamento)&order=data_entrada.asc,id.asc&limit=1000') || [];
+  const abertas = await sb('/rest/v1/frota_os?select=id,numero,pedido_numero,obras,sem_obra,centro_custo,placa,tipo,descricao,oficina,data_entrada,status,fornecedor_id,fornecedor,valor_aprovado,forma_pagamento,vencimento,aprovado_em,aprovado_por&status=in.(cotacao,pagamento)&order=data_entrada.asc,id.asc&limit=1000') || [];
   const ids = abertas.filter((o) => o.status === 'cotacao').map((o) => o.id);
   const [cotacoes, historico] = ids.length
     ? await Promise.all([
-      sbTodos(`/rest/v1/frota_os_cotacoes?select=id,os_id,fornecedor,valor,prazo_dias,obs,anexo_tipo&os_id=in.(${ids.join(',')})&order=os_id.asc,id.asc`),
+      sbTodos(`/rest/v1/frota_os_cotacoes?select=id,os_id,fornecedor_id,fornecedor,valor,prazo_dias,obs,itens,anexo_tipo&os_id=in.(${ids.join(',')})&order=os_id.asc,id.asc`),
       sbTodos(`/rest/v1/frota_os_historico?select=os_id,acao,em&os_id=in.(${ids.join(',')})&acao=eq.${encodeURIComponent('Pediu aprovação')}&order=os_id.asc,id.asc`),
     ])
     : [[], []];

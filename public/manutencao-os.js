@@ -6,6 +6,7 @@
 //   Ordens de serviço  → abertura e andamento das OS em etapas
 //   Compras da rua     → compras-rua.js
 //   Plano de manutenção→ plano-manutencao.js
+//   Rateio por obra    → renderRateio em cadastros.js
 //
 // Endereço: /frota?aba=manutencao&sub=os&os=<id>  (link do campo: ?aba=compras)
 // Usa moeda(), esc(), api() de frota.js e o estilo cr-* de compras-rua.js.
@@ -17,6 +18,7 @@ const _MANUT_SUBS = [
   { id: 'os', rotulo: 'Ordens de serviço' },
   { id: 'compras', rotulo: 'Compras da rua' },
   { id: 'plano', rotulo: 'Plano de manutenção' },
+  { id: 'rateio', rotulo: 'Rateio por obra' },
 ];
 
 let _manutSubAtiva = null;
@@ -24,6 +26,7 @@ let _manutSubAtiva = null;
 function renderManutencaoAbas(subPedida) {
   _crEstilo();
   _osEstilo();
+  _cadEstilo();
   const url = new URLSearchParams(location.search);
   let sub = subPedida || _manutSubAtiva || url.get('sub') || 'painel';
   if (!_MANUT_SUBS.some((s) => s.id === sub)) sub = 'painel';
@@ -47,6 +50,7 @@ function renderManutencaoAbas(subPedida) {
   if (sub === 'painel') renderManutencao().then(() => configurarManutencao());
   else if (sub === 'compras') renderComprasRua();
   else if (sub === 'os') renderOs(url.get('os'));
+  else if (sub === 'rateio') renderRateio();
   else renderPlano();
 }
 
@@ -75,7 +79,7 @@ const _os = {
 
 const _OS_ETAPAS = [
   { id: 'cotacao',   rotulo: 'Cotação' },
-  { id: 'pagamento', rotulo: 'Pedido de pagamento' },
+  { id: 'pagamento', rotulo: 'Pagamento' },
   { id: 'execucao',  rotulo: 'Em execução' },
   { id: 'concluida', rotulo: 'Concluída' },
 ];
@@ -240,9 +244,9 @@ function _osDesenharTabela() {
       <tbody>${lista.map((o) => {
         const s = _OS_STATUS[o.status] || { rotulo: o.status, classe: '' };
         return `<tr class="os-linha" data-id="${o.id}">
-          <td><b>${esc(o.numero)}</b></td>
+          <td><b>${esc(o.numero)}</b><div class="sub">pedido ${esc(o.pedido_numero)}</div></td>
           <td>${_crBr(o.data_entrada)}</td>
-          <td>${veicHtml(o.placa)}${o.centro_custo ? `<div class="sub">${esc(o.centro_custo)}</div>` : ''}</td>
+          <td>${veicHtml(o.placa)}<div class="sub">Obra: ${esc(obrasTexto(o))}</div></td>
           <td>${esc(_OS_TIPOS[o.tipo] || o.tipo)}</td>
           <td>${esc(o.descricao)}${o.oficina ? `<div class="sub">${esc(o.oficina)}</div>` : ''}</td>
           <td>${esc(o.fornecedor || '—')}</td>
@@ -269,7 +273,7 @@ function _osFormInsercao(os = null) {
       <h3>${os ? `Corrigir ${esc(os.numero)}` : 'Abrir ordem de serviço'}</h3>
     </div>
     <form class="cr-form" id="osForm" novalidate style="max-width:760px">
-      <p class="cr-intro">Etapa 1 de 4: dados do veículo e do problema. Depois vêm a cotação, o pedido de pagamento e a conclusão.</p>
+      <p class="cr-intro">Etapa 1 de 4: dados do veículo e do problema. Depois vêm a cotação, o pagamento e a conclusão.</p>
       <div class="cr-grade">
         <div class="cr-campo">
           <label for="osPlaca">Veículo (TAG ou placa) <span class="obr">*</span></label>
@@ -278,9 +282,14 @@ function _osFormInsercao(os = null) {
           <span class="cr-ajuda" id="osVeicInfo"></span>
         </div>
         <div class="cr-campo">
-          <label for="osCC">Centro de custo</label>
-          <input id="osCC" name="centro_custo" list="osCCs" value="${esc(v.centro_custo || '')}" maxlength="80">
-          <datalist id="osCCs">${o.centrosCusto.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+          <label>Obra <span class="obr">*</span></label>
+          <div id="osObras" class="cr-campo" ${v.sem_obra ? 'hidden' : ''}></div>
+          <div id="osSetor" class="cr-campo" ${v.sem_obra ? '' : 'hidden'}>
+            <input id="osCC" name="centro_custo" list="osCCs" value="${_cadAtr(v.centro_custo || '')}" maxlength="80" placeholder="Setor que paga (ex.: Diretoria)" aria-label="Setor que paga">
+            <datalist id="osCCs">${o.centrosCusto.map((x) => `<option value="${_cadAtr(x)}">`).join('')}</datalist>
+          </div>
+          <label class="cad-check"><input type="checkbox" id="osSemObra" ${v.sem_obra ? 'checked' : ''}> Não é de obra (sede, diretoria)</label>
+          ${os && !os.sem_obra && !os.obras?.length && os.centro_custo ? `<span class="cr-ajuda">Centro de custo antigo: ${esc(os.centro_custo)}</span>` : ''}
         </div>
         <div class="cr-campo">
           <label for="osKm">KM</label>
@@ -308,12 +317,24 @@ function _osFormInsercao(os = null) {
           <label for="osDesc">Descrição do problema ou serviço <span class="obr">*</span></label>
           <textarea id="osDesc" name="descricao" maxlength="2000">${esc(v.descricao || '')}</textarea>
         </div>
+        <div class="cr-campo cheio">
+          <label>Peças ou serviços pedidos</label>
+          <span class="cr-ajuda">Opcional. Na cotação, o sistema mostra quem já vendeu cada peça e por quanto.</span>
+          <div id="osPecas" class="cr-campo"></div>
+        </div>
       </div>
       <div id="osMsg"></div>
       <div class="cr-botoes"><button type="submit" class="cr-btn principal" id="osSalvar">${os ? 'Salvar correção' : 'Abrir OS'}</button></div>
     </form>`;
 
   document.getElementById('osVoltar').addEventListener('click', () => (os ? _osAbrir(os.id) : _osLista()));
+  const obras = linhasObras(document.getElementById('osObras'), { iniciais: v.obras || [], obras: o.obras });
+  const pecas = linhasPecas(document.getElementById('osPecas'), { iniciais: v.pecas || [], nomes: o.pecas });
+  const semObra = document.getElementById('osSemObra');
+  semObra.addEventListener('change', () => {
+    document.getElementById('osObras').hidden = semObra.checked;
+    document.getElementById('osSetor').hidden = !semObra.checked;
+  });
   const inPlaca = document.getElementById('osPlaca');
   const aoMudarPlaca = async () => {
     inPlaca.value = inPlaca.value.toUpperCase();
@@ -321,8 +342,6 @@ function _osFormInsercao(os = null) {
     const { placa, erro } = veicResolver(digitado);
     const veic = o.veiculos.find((x) => _vidChave(x.placa) === _vidChave(placa));
     document.getElementById('osVeicInfo').textContent = erro || (veic ? [veicTexto(veic.placa), veic.setor].filter(Boolean).join(' · ') : '');
-    const cc = document.getElementById('osCC');
-    if (veic?.setor && !cc.value) cc.value = veic.setor;
     const info = document.getElementById('osKmInfo');
     info.textContent = '';
     if (!veic) return;
@@ -346,6 +365,10 @@ function _osFormInsercao(os = null) {
     if (!dados.placa.trim()) falta.push('veículo (TAG ou placa)');
     if (!dados.tipo) falta.push('tipo');
     if (!dados.descricao.trim()) falta.push('descrição');
+    dados.sem_obra = semObra.checked;
+    dados.obras = obras.ler();
+    dados.pecas = pecas.ler();
+    if (dados.sem_obra ? !dados.centro_custo.trim() : !dados.obras.length) falta.push(dados.sem_obra ? 'setor que paga' : 'obra');
     const msg = document.getElementById('osMsg');
     if (falta.length) { msg.innerHTML = `<div class="cr-msg erro">Falta preencher: ${esc(falta.join(', '))}.</div>`; return; }
     const { placa, erro } = veicResolver(dados.placa);
@@ -373,7 +396,7 @@ async function _osAbrir(id) {
 }
 
 function _osDesenharDetalhe() {
-  const { os, cotacoes, historico, compras, checklist } = _os.detalhe;
+  const { os, cotacoes, historico, compras, checklist, sugestoes, regraCotacao, fornecedorPagamento } = _os.detalhe;
   const o = _os.opcoes;
   const st = _OS_STATUS[os.status] || { rotulo: os.status, classe: '' };
   const idx = _OS_ETAPAS.findIndex((e) => e.id === os.status);
@@ -388,62 +411,86 @@ function _osDesenharDetalhe() {
   const dl = (pares) => `<dl class="os-dl">${pares.filter(([, v]) => v !== null && v !== undefined && v !== '')
     .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 
+  // Fornecedores que já venderam as peças pedidas, com o último preço
+  const precoDe = (s, p) => s.pecas.find((x) => x.peca_id === p.peca_id);
+  const blocoSug = os.status === 'cotacao' && o.podeCotar && sugestoes?.length ? `
+    <div style="margin-top:.9rem"><b style="font-size:.86rem">Quem já vende o que foi pedido</b>
+      ${sugestoes.map((s) => `<div class="cad-sug"><div class="f"><b>${esc(s.nome)}</b><div class="cr-ajuda">${os.pecas.filter((p) => precoDe(s, p)).map((p) => {
+        const x = precoDe(s, p);
+        return `${esc(p.nome)}${x.preco != null ? `: ${moeda(x.preco)} em ${_crBr(x.em)}` : ''}`;
+      }).join(' · ')}</div></div><button class="cr-btn peq" type="button" data-usar="${s.id}">Cotar com ele</button></div>`).join('')}</div>` : '';
+  const rg = regraCotacao;
+  const blocoRegra = rg ? `<div class="cr-msg ${rg.faltam ? '' : 'ok'}" style="margin:0 0 .6rem">${!cotacoes.length
+    ? o.faixasCotacao.map((f, i, t) => `${f.ate == null ? `acima de ${moeda(t[i - 1]?.ate ?? 0)}` : `até ${moeda(f.ate)}`}: ${f.minimo}`).join(' · ').replace(/^./, (c) => `Cotações necessárias: ${c}`)
+    : rg.faltam ? `Faltam ${rg.faltam} cotação(ões) para pedir aprovação: a maior é de ${moeda(rg.maior)} e pede ${rg.minimo} fornecedores diferentes.`
+      : `Cotações suficientes para pedir aprovação (${rg.fornecedores} de ${rg.minimo}).`}</div>` : '';
+  const itensCot = (c) => (c.itens?.length ? `<div class="cr-ajuda">${c.itens.map((i) => `${_cadNum(i.quantidade)} × ${esc(i.nome)}${i.valor_unitario != null ? ` a ${moeda(i.valor_unitario)}` : ''}`).join(' · ')}</div>` : '');
+  const podeEnviar = rg && cotacoes.length && !rg.faltam && (os.obras?.length || os.sem_obra);
+
   // Bloco de cotações (etapa 2)
   const blocoCot = `
     <div class="os-bloco ${os.status === 'cotacao' ? 'cheio' : ''}">
       <h4>Cotações</h4>
+      ${blocoRegra}
+      ${os.status === 'cotacao' && !os.obras?.length && !os.sem_obra ? '<div class="cr-msg erro" style="margin:0 0 .6rem">Falta a obra desta OS. Informe em “Corrigir dados” antes de pedir aprovação.</div>' : ''}
       ${cotacoes.length ? cotacoes.map((c) => `
         <div class="os-cot ${os.cotacao_aprovada_id === c.id ? 'aprovada' : ''}">
           <div class="f"><b>${esc(c.fornecedor)}</b>
-            <div class="sub" style="font-size:.76rem;color:var(--texto-3)">${c.prazo_dias != null ? `${c.prazo_dias} dia(s) · ` : ''}${esc(c.obs || '')}</div></div>
+            <div class="sub" style="font-size:.76rem;color:var(--texto-3)">${c.prazo_dias != null ? `${c.prazo_dias} dia(s) · ` : ''}${esc(c.obs || '')}</div>${itensCot(c)}</div>
           <div class="v">${moeda(c.valor)}</div>
           ${c.anexo_tipo ? `<a class="cr-btn peq" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="/api/frota/os/${os.id}/cotacoes/${c.id}/anexo">Orçamento</a>` : ''}
-          ${os.status === 'cotacao' && _osPodeAprovar(c.valor) ? `<button class="cr-btn peq" data-aprovar="${c.id}">✔ Aprovar</button>` : ''}
+          ${podeEnviar && _osPodeAprovar(c.valor) ? `<button class="cr-btn peq" data-aprovar="${c.id}">✔ Aprovar</button>` : ''}
           ${os.status === 'cotacao' && o.limiteAprovacao != null && Number(c.valor) > o.limiteAprovacao ? '<span class="cr-chip cr-chip-aviso" title="Acima da alçada">Presidência</span>' : ''}
           ${os.status === 'cotacao' && o.podeCotar ? `<button class="cr-btn peq" data-remover="${c.id}" title="Remover">✕</button>` : ''}
           ${os.cotacao_aprovada_id === c.id ? '<span class="cr-chip cr-chip-ok">Aprovada</span>' : ''}
         </div>`).join('') : '<div class="cr-ajuda">Nenhuma cotação ainda.</div>'}
+      ${blocoSug}
       ${os.status === 'cotacao' && o.podeCotar ? `
         <form id="osCotForm" class="cr-grade" style="margin-top:.9rem" novalidate>
           <div class="cr-campo"><label>Fornecedor <span class="obr">*</span></label><input name="fornecedor" list="osForns2" maxlength="150">
-            <datalist id="osForns2">${o.fornecedores.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
-          <div class="cr-campo"><label>Valor (R$) <span class="obr">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00"></div>
+            <datalist id="osForns2">${o.fornecedores.map((x) => `<option value="${_cadAtr(x)}">`).join('')}</datalist></div>
+          <div class="cr-campo"><label>Valor total (R$) <span class="obr">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00"><span class="cr-ajuda" id="osCotSoma"></span></div>
+          <div class="cr-campo cheio"><label>Peças e serviços cotados (quantidade e preço de cada)</label><div id="osCotItens" class="cr-campo"></div></div>
           <div class="cr-campo"><label>Prazo (dias)</label><input name="prazo_dias" type="number" min="0" inputmode="numeric"></div>
           <div class="cr-campo"><label>Orçamento (foto ou PDF)</label><input type="file" name="arquivo" accept="image/*,application/pdf"></div>
           <div class="cr-campo cheio"><label>Observação</label><input name="obs" maxlength="500"></div>
           <div class="cr-campo cheio"><div id="osCotMsg"></div>
             <div class="cr-botoes" style="margin-top:.2rem">
               <button class="cr-btn" type="submit" id="osCotSalvar">+ Incluir cotação</button>
-              ${cotacoes.length ? '<button class="cr-btn" type="button" id="osPedirAprov">Pedir aprovação por e-mail</button>' : ''}
+              ${podeEnviar ? '<button class="cr-btn" type="button" id="osPedirAprov">Pedir aprovação por e-mail</button>' : ''}
             </div></div>
         </form>` : ''}
     </div>`;
 
   // Bloco de pagamento (etapa 3)
   let blocoPag = '';
+  const blocoFornPag = os.status === 'pagamento' ? dl([
+    ['Pedido', pedidoHtml(os.pedido_numero)], ['Fornecedor', `<b>${esc(os.fornecedor)}</b>`], ['Valor', `<b>${moeda(os.valor_aprovado)}</b>`],
+    ['Obra', esc(obrasTexto(os))], ...dadosPagamento(fornecedorPagamento, os.aprovado_em),
+  ]) + '<div style="height:.7rem"></div>' : '';
   if (os.status === 'pagamento' && o.podePagar) {
     blocoPag = `
       <div class="os-bloco">
-        <h4>${o.porCargo ? 'Pagamento' : 'Pedido de pagamento'}</h4>
-        <p class="cr-ajuda" style="margin-top:0">Aprovado: <b>${esc(os.fornecedor)}</b> · <b>${moeda(os.valor_aprovado)}</b>. ${o.porCargo ? '' : 'Ao enviar, o financeiro recebe o pedido por e-mail.'}</p>
+        <h4>Pagamento</h4>
+        ${blocoFornPag}
         <form id="osPagForm" class="cr-grade" novalidate>
           <div class="cr-campo"><label>Forma de pagamento <span class="obr">*</span></label>
-            <select name="forma_pagamento"><option value="">Escolha…</option>${o.formasPagamento.map((x) => `<option>${esc(x)}</option>`).join('')}</select></div>
-          <div class="cr-campo"><label>Vencimento</label><input name="vencimento" type="date"></div>
+            <select name="forma_pagamento"><option value="">Escolha…</option>${o.formasPagamento.map((x) => `<option ${x === os.forma_pagamento || (!os.forma_pagamento && x === fornecedorPagamento?.forma_pagamento) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+          <div class="cr-campo"><label>Vencimento</label><input name="vencimento" type="date" value="${_cadAtr(os.vencimento || '')}"></div>
           <div class="cr-campo"><label>Nº da nota fiscal</label><input name="numero_nf" maxlength="60"></div>
           <div class="cr-campo"><label>Nota fiscal (foto ou PDF)</label><input type="file" name="arquivo" accept="image/*,application/pdf"></div>
           <div class="cr-campo cheio"><div id="osPagMsg"></div>
-            <div class="cr-botoes" style="margin-top:.2rem"><button class="cr-btn principal" type="submit" id="osPagSalvar">${o.porCargo ? 'Registrar pagamento' : 'Enviar pedido de pagamento'}</button></div></div>
+            <div class="cr-botoes" style="margin-top:.2rem"><button class="cr-btn principal" type="submit" id="osPagSalvar">Registrar pagamento</button></div></div>
         </form>
       </div>`;
   } else if (os.status === 'pagamento') {
-    blocoPag = `<div class="os-bloco"><h4>Pagamento</h4><p class="cr-ajuda" style="margin-top:0">Aprovado: <b>${esc(os.fornecedor)}</b> · <b>${moeda(os.valor_aprovado)}</b>. Aguardando o financeiro registrar o pagamento.</p></div>`;
+    blocoPag = `<div class="os-bloco"><h4>Pagamento</h4>${blocoFornPag}<p class="cr-ajuda">O pedido já está com o financeiro. Aguardando o registro do pagamento.</p></div>`;
   } else if (os.pagamento_em) {
     blocoPag = `<div class="os-bloco"><h4>Pagamento</h4>${dl([
       ['Fornecedor', esc(os.fornecedor)], ['Valor', moeda(os.valor_aprovado)], ['Forma', esc(os.forma_pagamento)],
       ['Vencimento', _crBr(os.vencimento)], ['Nota fiscal', esc(os.numero_nf || '')],
       ['Anexo', os.nf_tipo ? `<a href="/api/frota/os/${os.id}/nf" target="_blank" rel="noopener">abrir nota</a>` : ''],
-      [o.porCargo ? 'Registrado por' : 'Pedido por', esc(os.pagamento_por)], ['Em', _crBr(os.pagamento_em)],
+      ['Registrado por', esc(os.pagamento_por)], ['Em', _crBr(os.pagamento_em)],
     ])}</div>`;
   }
 
@@ -519,9 +566,11 @@ function _osDesenharDetalhe() {
     <div class="os-blocos">
       <div class="os-bloco"><h4>Dados da OS</h4>${dl([
         ['Veículo', veicHtml(os.placa)],
-        ['Tipo', esc(_OS_TIPOS[os.tipo] || os.tipo)], ['Entrada', _crBr(os.data_entrada)], ['Centro de custo', esc(os.centro_custo || '')],
+        ['Tipo', esc(_OS_TIPOS[os.tipo] || os.tipo)], ['Entrada', _crBr(os.data_entrada)], ['Pedido de compra', pedidoHtml(os.pedido_numero)],
+        ['Obra', esc(obrasTexto(os))], ['Centro de custo', os.sem_obra ? '' : esc(os.centro_custo || '')],
         ['KM', os.km != null ? Number(os.km).toLocaleString('pt-BR') : ''], ['Horímetro', os.horimetro != null ? esc(os.horimetro) : ''],
-        ['Oficina', esc(os.oficina || '')], ['Descrição', esc(os.descricao)], ['Aberta por', esc(os.criado_por)],
+        ['Oficina', esc(os.oficina || '')], ['Descrição', esc(os.descricao)],
+        ['Peças pedidas', (os.pecas || []).map((p) => `${_cadNum(p.quantidade)} × ${esc(p.nome)}`).join('<br>')], ['Aberta por', esc(os.criado_por)],
         ['Aprovada por', os.aprovado_por ? `${esc(os.aprovado_por)} em ${_crBr(os.aprovado_em)}` : ''],
       ])}</div>
       ${blocoChk}
@@ -594,9 +643,45 @@ function _osDesenharDetalhe() {
     } catch (err) { alert(err.message); }
     _osAbrir(os.id);
   });
-  _osLigarForm('osCotForm', `/os/${os.id}/cotacoes`, 'osCotSalvar', 'osCotMsg', ['fornecedor', 'valor']);
+  const cotForm = document.getElementById('osCotForm');
+  if (cotForm) {
+    const soma = document.getElementById('osCotSoma');
+    // Enquanto ninguém mexer no total, ele acompanha a soma das peças.
+    let digitado = false;
+    const somar = (lista) => {
+      const t = lista.reduce((s, i) => s + (_cadLer(i.quantidade) ?? 1) * (_cadLer(i.valor_unitario) || 0), 0);
+      if (!digitado) cotForm.valor.value = t ? t.toFixed(2).replace('.', ',') : '';
+      soma.textContent = t ? `Soma das peças: ${moeda(t)}` : '';
+    };
+    let itens = null;
+    itens = linhasPecas(document.getElementById('osCotItens'), { iniciais: os.pecas || [], nomes: o.pecas, precos: true, aoMudar: () => itens && somar(itens.ler()) });
+    cotForm.valor.addEventListener('input', () => { digitado = !!cotForm.valor.value.trim(); });
+    document.querySelectorAll('[data-usar]').forEach((b) => b.addEventListener('click', () => {
+      const s = sugestoes.find((x) => String(x.id) === b.dataset.usar);
+      cotForm.fornecedor.value = s.nome;
+      digitado = false;
+      itens.definir(os.pecas.map((p) => ({ ...p, valor_unitario: precoDe(s, p)?.preco ?? null })));
+      somar(itens.ler());
+      cotForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }));
+    _osLigarForm('osCotForm', `/os/${os.id}/cotacoes`, 'osCotSalvar', 'osCotMsg', ['fornecedor', 'valor'], () => ({ itens: itens.ler() }), async () => {
+      _os.opcoes = await api('/os/opcoes').catch(() => _os.opcoes); // fornecedor e peças novos já aparecem nas listas
+    });
+  }
   _osLigarForm('osPagForm', `/os/${os.id}/pagamento`, 'osPagSalvar', 'osPagMsg', ['forma_pagamento']);
   _osLigarForm('osConcForm', `/os/${os.id}/concluir`, 'osConcSalvar', 'osConcMsg', []);
+}
+
+/** Linhas (rótulo, HTML) de como pagar o fornecedor. Avisa se os dados mudaram depois da aprovação. */
+function dadosPagamento(f, aprovadoEm) {
+  if (!f) return [];
+  const mudou = f.pagamento_alterado_em && aprovadoEm && f.pagamento_alterado_em > aprovadoEm;
+  return [
+    ['CNPJ ou CPF', esc(f.cnpj || '')],
+    ['Método', f.forma_pagamento ? esc(f.forma_pagamento) : '<span class="cr-chip cr-chip-aviso">Falta no cadastro do fornecedor</span>'],
+    ['Dados para pagar', esc(f.dados_pagamento || '')],
+    ['Atenção', mudou ? `<span class="cr-chip cr-chip-erro">Dados de pagamento mudados depois da aprovação</span> por ${esc(f.pagamento_alterado_por.split('@')[0])} em ${_crBr(f.pagamento_alterado_em)}. Confirme com o fornecedor.` : ''],
+  ];
 }
 
 // Alçada: cada pessoa aprova até o limite dela; sem limite, qualquer valor (o servidor confere de novo).
@@ -607,14 +692,14 @@ function _osPodeAprovar(valor) {
 }
 
 // Formulário com anexo opcional (campo "arquivo"): foto reduzida, PDF como está.
-function _osLigarForm(idForm, rota, idBtn, idMsg, obrigatorios) {
+function _osLigarForm(idForm, rota, idBtn, idMsg, obrigatorios, extras = () => ({}), aoSalvar = null) {
   const f = document.getElementById(idForm);
   if (!f) return;
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = document.getElementById(idMsg);
     const fd = new FormData(f);
-    const dados = {};
+    const dados = extras();
     for (const [k, v] of fd.entries()) if (k !== 'arquivo') dados[k] = v;
     const falta = obrigatorios.filter((k) => !String(dados[k] || '').trim());
     if (falta.length) { msg.innerHTML = '<div class="cr-msg erro">Preencha os campos obrigatórios (*).</div>'; return; }
@@ -629,7 +714,7 @@ function _osLigarForm(idForm, rota, idBtn, idMsg, obrigatorios) {
         dados.arquivoTipo = tipo;
       } catch (err) { msg.innerHTML = `<div class="cr-msg erro">${esc(err.message)}</div>`; return; }
     }
-    await _osAcao(rota, dados, document.getElementById(idBtn), msg, () => _osAbrir(_os.aberta));
+    await _osAcao(rota, dados, document.getElementById(idBtn), msg, async () => { await aoSalvar?.(); return _osAbrir(_os.aberta); });
   });
 }
 
