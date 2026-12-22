@@ -68,7 +68,7 @@ Cadastro completo da frota: junta o cadastro do abastecimento (`vehicles` do Aba
 - **Vencimentos:** licenciamento por mês e lista com a situação (atrasado, vence em até 30 dias, em dia, a confirmar).
 - **Localidades:** veículos por localidade e lista do que precisa atualizar (sem localidade ou sem atualizar há mais de 30 dias). Qualquer pessoa logada pode informar onde o veículo está; cada mudança fica em `frota_localidades_hist` com data e autor.
 - **Pendências:** o que falta em cada cadastro (fora do abastecimento, sem RENAVAM/chassi/CRLV, licenciamento atrasado, sem setor, sem localidade, próprio sem valor NF/FIPE, locado sem contrato no Custos Fixos).
-- **Importar** (só gestores, `FROTA_GESTORES`): recebe o `index.html` do site antigo da frota, lê as listas de veículos e CRLVs e grava em `frota_veiculos` e na pasta privada `frota-docs`. Pode repetir: atualiza pelo código (placa ou código do equipamento) e não sobrescreve localidade já informada na Central. Os dados do arquivo (RENAVAM, chassi, CRLVs) não entram no repositório.
+- **Importar** (só o setor de frota): recebe o `index.html` do site antigo da frota, lê as listas de veículos e CRLVs e grava em `frota_veiculos` e na pasta privada `frota-docs`. Pode repetir: atualiza pelo código (placa ou código do equipamento) e não sobrescreve localidade já informada na Central. Os dados do arquivo (RENAVAM, chassi, CRLVs) não entram no repositório.
 - Editar documentos e enviar CRLV: só gestores. Código do item = placa sem traço; sem placa, o código do equipamento.
 
 ## Locação (aba "Locação" em `/frota`)
@@ -100,7 +100,7 @@ Para os colaboradores de campo registrarem, na hora e pelo celular, toda compra 
 
 - **Link direto para o campo:** `/frota?aba=compras` (depois do login a pessoa volta para essa aba).
 - **Campos:** placa (lista do Abast `vehicles`, aceita placa fora da lista com confirmação), data, categoria, KM, o que foi comprado, fornecedor, cidade, valor, forma de pagamento, nº da nota e **foto da nota (obrigatória)** ou PDF. A foto é reduzida no celular (máx. 1600 px) antes de subir.
-- **Conferência:** cada lançamento entra como **A conferir**. Quem está em `FROTA_CONFERENTES` vê todos e pode **Conferir**, **Recusar** (com motivo) ou **Reabrir**; os demais veem só os próprios lançamentos. A nota abre pelo servidor (bucket privado).
+- **Conferência:** cada lançamento entra como **A conferir**. Quem tem o cargo Solicitante no portal (ou está em `FROTA_CONFERENTES`, nas regras antigas) vê todos e pode **Conferir**, **Recusar** (com motivo) ou **Reabrir**; os demais veem só os próprios lançamentos. A nota abre pelo servidor (bucket privado).
 - **Aviso por e-mail (opcional):** com `FROTA_EMAIL_REMETENTE` e `FROTA_EMAIL_AVISO` configurados, cada compra gera um e-mail com os dados e o link para conferir. Usa o mesmo app do Azure (`SHAREPOINT_*`), que precisa da permissão de aplicativo **Mail.Send**. Sem essas variáveis, nada é enviado e a tela funciona normalmente.
 - **Banco:** aplicar `database/003_frota_compras_rua.sql` no Supabase Abast (tabela `frota_compras_rua` + bucket `frota-notas`). RLS ligado sem políticas: só o servidor acessa.
 - **Rotas** (login da Central da Frota): `GET /api/frota/compras-rua/opcoes`, `GET /api/frota/compras-rua`, `POST /api/frota/compras-rua`, `GET /api/frota/compras-rua/:id/nota`, `POST /api/frota/compras-rua/:id/conferir`.
@@ -118,7 +118,20 @@ Etapas de cada OS:
 
 Também dá para **corrigir os dados** ou **cancelar** (com motivo) enquanto a OS está aberta. Tudo fica na **linha do tempo** da OS.
 
-**Quem pode o quê** (variáveis no Render, e-mails separados por vírgula; vazio = qualquer pessoa logada):
+**Quem pode o quê** é definido por cargo no **Portal Rezende**, em Acessos › Central da Frota (`server/lib/acessos.js`). Uma pessoa pode ter vários cargos; quem não tem cargo só consulta:
+
+| Cargo no portal | Para quê |
+|---|---|
+| Solicitantes (Frota) | Abrir, corrigir, concluir e cancelar OS, lista de checagem, plano, veículos, auditoria da checagem diária, histórico importado e conferência das compras da rua |
+| Cotação (compradores) | Incluir e remover cotação, pedir aprovação |
+| Aprovação (Presidente e quem ele autorizar) | Aprovar a cotação até o limite da pessoa (vazio = qualquer valor); recebe o pedido de aprovação |
+| Pagamento (financeiro) | Registrar o pagamento da OS aprovada; recebe o aviso por e-mail na aprovação |
+
+Continuam abertos a qualquer pessoa logada: consultar, lançar compra da rua, informar localidade e leitura de KM/horímetro. A checagem diária pelo QR code continua sem login.
+
+**Como ligar:** (1) no Render, serviço Frota, criar `INTEGRACAO_TOKEN` com o mesmo valor do serviço PortalRez; (2) no portal, cadastrar as pessoas e clicar em **Ligar controle**. Mudanças no portal valem em até 1 minuto. Se o portal cair, a última resposta vale por 12 horas; sem nenhuma resposta, ninguém altera nada até ele voltar (consultar continua funcionando).
+
+**Regras antigas** (valem sem `INTEGRACAO_TOKEN` ou com o controle desligado no portal; variáveis no Render, e-mails separados por vírgula; vazio = qualquer pessoa logada):
 
 | Variável | Para quê |
 |---|---|
@@ -126,7 +139,7 @@ Também dá para **corrigir os dados** ou **cancelar** (com motivo) enquanto a O
 | `FROTA_APROVADORES` | Aprovar cotação até o limite (vazio = qualquer gestor) |
 | `FROTA_LIMITE_APROVACAO` | Valor em R$ acima do qual só a Presidência aprova (vazio = sem alçada) |
 | `FROTA_APROVADORES_PRESIDENCIA` | Presidência: aprova qualquer valor e recebe o pedido de aprovação acima do limite |
-| `FROTA_EMAIL_FINANCEIRO` | Grupo do financeiro que recebe o pedido de pagamento |
+| `FROTA_EMAIL_FINANCEIRO` | Grupo do financeiro que recebe o pedido de pagamento (vale também com o controle ligado; vazio = quem tem o cargo Pagamento) |
 
 E-mails só saem com `FROTA_EMAIL_REMETENTE` configurado e o app do Azure com permissão Mail.Send.
 

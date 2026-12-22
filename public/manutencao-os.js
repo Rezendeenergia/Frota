@@ -393,10 +393,10 @@ function _osDesenharDetalhe() {
           ${c.anexo_tipo ? `<a class="cr-btn peq" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="/api/frota/os/${os.id}/cotacoes/${c.id}/anexo">Orçamento</a>` : ''}
           ${os.status === 'cotacao' && _osPodeAprovar(c.valor) ? `<button class="cr-btn peq" data-aprovar="${c.id}">✔ Aprovar</button>` : ''}
           ${os.status === 'cotacao' && o.limiteAprovacao != null && Number(c.valor) > o.limiteAprovacao ? '<span class="cr-chip cr-chip-aviso" title="Acima da alçada">Presidência</span>' : ''}
-          ${os.status === 'cotacao' && g ? `<button class="cr-btn peq" data-remover="${c.id}" title="Remover">✕</button>` : ''}
+          ${os.status === 'cotacao' && o.podeCotar ? `<button class="cr-btn peq" data-remover="${c.id}" title="Remover">✕</button>` : ''}
           ${os.cotacao_aprovada_id === c.id ? '<span class="cr-chip cr-chip-ok">Aprovada</span>' : ''}
         </div>`).join('') : '<div class="cr-ajuda">Nenhuma cotação ainda.</div>'}
-      ${os.status === 'cotacao' && g ? `
+      ${os.status === 'cotacao' && o.podeCotar ? `
         <form id="osCotForm" class="cr-grade" style="margin-top:.9rem" novalidate>
           <div class="cr-campo"><label>Fornecedor <span class="obr">*</span></label><input name="fornecedor" list="osForns2" maxlength="150">
             <datalist id="osForns2">${o.fornecedores.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
@@ -414,11 +414,11 @@ function _osDesenharDetalhe() {
 
   // Bloco de pagamento (etapa 3)
   let blocoPag = '';
-  if (os.status === 'pagamento' && g) {
+  if (os.status === 'pagamento' && o.podePagar) {
     blocoPag = `
       <div class="os-bloco">
-        <h4>Pedido de pagamento</h4>
-        <p class="cr-ajuda" style="margin-top:0">Aprovado: <b>${esc(os.fornecedor)}</b> · <b>${moeda(os.valor_aprovado)}</b>. Ao enviar, o financeiro recebe o pedido por e-mail.</p>
+        <h4>${o.porCargo ? 'Pagamento' : 'Pedido de pagamento'}</h4>
+        <p class="cr-ajuda" style="margin-top:0">Aprovado: <b>${esc(os.fornecedor)}</b> · <b>${moeda(os.valor_aprovado)}</b>. ${o.porCargo ? '' : 'Ao enviar, o financeiro recebe o pedido por e-mail.'}</p>
         <form id="osPagForm" class="cr-grade" novalidate>
           <div class="cr-campo"><label>Forma de pagamento <span class="obr">*</span></label>
             <select name="forma_pagamento"><option value="">Escolha…</option>${o.formasPagamento.map((x) => `<option>${esc(x)}</option>`).join('')}</select></div>
@@ -426,15 +426,17 @@ function _osDesenharDetalhe() {
           <div class="cr-campo"><label>Nº da nota fiscal</label><input name="numero_nf" maxlength="60"></div>
           <div class="cr-campo"><label>Nota fiscal (foto ou PDF)</label><input type="file" name="arquivo" accept="image/*,application/pdf"></div>
           <div class="cr-campo cheio"><div id="osPagMsg"></div>
-            <div class="cr-botoes" style="margin-top:.2rem"><button class="cr-btn principal" type="submit" id="osPagSalvar">Enviar pedido de pagamento</button></div></div>
+            <div class="cr-botoes" style="margin-top:.2rem"><button class="cr-btn principal" type="submit" id="osPagSalvar">${o.porCargo ? 'Registrar pagamento' : 'Enviar pedido de pagamento'}</button></div></div>
         </form>
       </div>`;
+  } else if (os.status === 'pagamento') {
+    blocoPag = `<div class="os-bloco"><h4>Pagamento</h4><p class="cr-ajuda" style="margin-top:0">Aprovado: <b>${esc(os.fornecedor)}</b> · <b>${moeda(os.valor_aprovado)}</b>. Aguardando o financeiro registrar o pagamento.</p></div>`;
   } else if (os.pagamento_em) {
     blocoPag = `<div class="os-bloco"><h4>Pagamento</h4>${dl([
       ['Fornecedor', esc(os.fornecedor)], ['Valor', moeda(os.valor_aprovado)], ['Forma', esc(os.forma_pagamento)],
       ['Vencimento', _crBr(os.vencimento)], ['Nota fiscal', esc(os.numero_nf || '')],
       ['Anexo', os.nf_tipo ? `<a href="/api/frota/os/${os.id}/nf" target="_blank" rel="noopener">abrir nota</a>` : ''],
-      ['Pedido por', esc(os.pagamento_por)], ['Em', _crBr(os.pagamento_em)],
+      [o.porCargo ? 'Registrado por' : 'Pedido por', esc(os.pagamento_por)], ['Em', _crBr(os.pagamento_em)],
     ])}</div>`;
   }
 
@@ -584,12 +586,11 @@ function _osDesenharDetalhe() {
   _osLigarForm('osConcForm', `/os/${os.id}/concluir`, 'osConcSalvar', 'osConcMsg', []);
 }
 
-// Alçada: acima do limite só a Presidência aprova (o servidor confere de novo).
+// Alçada: cada pessoa aprova até o limite dela; sem limite, qualquer valor (o servidor confere de novo).
 function _osPodeAprovar(valor) {
   const o = _os.opcoes;
   if (!o.podeAprovar) return false;
-  if (o.limiteAprovacao != null && Number(valor) > o.limiteAprovacao) return !!o.podeAprovarAcima;
-  return true;
+  return o.meuLimite == null || Number(valor) <= o.meuLimite;
 }
 
 // Formulário com anexo opcional (campo "arquivo"): foto reduzida, PDF como está.
